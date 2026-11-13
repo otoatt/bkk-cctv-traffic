@@ -1,0 +1,101 @@
+camera_id,location_type,reason,osm_main_roads_within_40m,osm_main_road_names,osm_says_junction
+1028,Intersection,name contains 'แยก',4,Pradiphat Road; Rama V Road; Techawanit Road; Thahan Road,True
+1039,Normal road,no intersection word in the name,1,Chakkraphatdiphong Road,False
+1060,Normal road,no intersection word in the name,2,Krung Kasem Road; Soi Liap Khlong Phadung Kasem,True
+1063,Normal road,no intersection word in the name,1,Rama V Road,False
+1070,Normal road,footbridge over the road,2,Kamphaeng Phet 1 Road; Phahon Yothin Road,True
+1071,Intersection,name contains 'แยก',3,Kamphaeng Phet 1 Road; Kamphaeng Phet Road; Phahon Yothin Road,True
+1076,Normal road,footbridge over the road,1,Ratchaphruek Road,False
+1078,Normal road,footbridge over the road,1,Charoen Nakhon Road,False
+11,Normal road,no intersection word in the name,2,Din Daeng Road; Ratchawithi Road,True
+1103,Intersection,name contains 'แยก',1,Ratchaphruek Road,False
+1112,Intersection,name contains 'แยก',3,Don Mueang Tollway; Sutthisan Winitchai Road; Vibhavadi Rangsit Road,True
+112,Intersection,name contains 'แยก',2,Ratchadaphisek Road; Thiam Ruam Mit Road,True
+1132,Normal road,footbridge over the road,1,Charoen Nakhon Road,False
+118,Intersection,name contains 'แยก',2,Ratchadaphisek Road; Sutthisan Winitchai Road,True
+1188,Intersection,name contains 'จุดตัด',4,Borommaratchachonnani Elevated Highway; Borommaratchachonnani Road; Borommaratchachonnani Road (frontage); Kanchanaphisek Road,True
+119,Intersection,name contains 'แยก',2,Ratchadaphisek Road; Sutthisan Winitchai Road,True
+1195,Intersection,name contains 'แยก',3,Charoen Nakhon Road; Mahaisawan Road; Rama III Road,True
+120,Intersection,name contains 'แยก',2,Ratchadaphisek Road; Sutthisan Winitchai Road,True
+123,Intersection,name contains 'แยก',2,Lat Phrao Road; Ratchadaphisek Road,True
+124,Intersection,name contains 'แยก',2,Lat Phrao Road; Ratchadaphisek Road,True
+125,Intersection,name contains 'แยก',2,Lat Phrao Road; Ratchadaphisek Road,True
+126,Normal road,footbridge over the road,1,Ratchadaphisek Road,False
+127,Normal road,footbridge over the road,1,Ratchadaphisek Road,False
+135,Normal road,footbridge over the road,1,Ratchadaphisek Road,False
+136,Normal road,footbridge over the road,1,Lat Phrao Road,False
+1361,Normal road,no intersection word in the name,1,Sam Sen Road,False
+1362,Intersection,name contains 'แยก',4,Kamphaeng Phet 5 Road; Nakhon Chai Si Road; Sawankhalok Road; Thoet Damri Road,True
+1368,Intersection,name contains 'แยก',2,Phitsanulok Road; Rama V Road,True
+137,Normal road,footbridge over the road,1,Lat Phrao Road,False
+139,Normal road,footbridge over the road,1,Phahon Yothin Road,False
+1408,Intersection,name contains 'แยก',1,Thiam Ruam Mit Road,False
+141,Normal road,footbridge over the road,2,Don Mueang Tollway; Vibhavadi Rangsit Road,True
+150,Normal road,footbridge over the road,0,,False
+158,Normal road,footbridge over the road,1,Charoen Nakhon Road,False
+1589,Intersection,name contains 'แยก',3,Bamrung Mueang Road; Chakkraphatdiphong Road; Worachak Road,True
+169,Normal road,footbridge over the road,1,Wong Sawang Road,False
+170,Normal road,footbridge over the road,1,Phahon Yothin Road,False
+176,Normal road,footbridge over the road,2,Kamphaeng Phet 1 Road; Phahon Yothin Road,True
+177,Normal road,footbridge over the road,2,Kamphaeng Phet 1 Road; Phahon Yothin Road,True
+178,Normal road,footbridge over the road,0,,False
+179,Normal road,footbridge over the road,0,,False
+18,Intersection,name contains 'แยก',4,Pradiphat Road; Rama V Road; Techawanit Road; Thahan Road,True
+1804,Normal road,side-street (soi) entrance on a main road,0,,False
+1815,Intersection,name contains 'แยก',3,Asok-Din Daeng Road; Rama IX Road; Ratchadaphisek Road,True
+186,Normal road,no intersection word in the name,2,Chaloem Mahanakhon Expressway; Ratchadaphisek Road,True
+188,Normal road,footbridge over the road,1,Rama III Road,False
+194,Normal road,footbridge over the road,2,Sathon Nuea Road; Sathon Tai Road,True
+196,Normal road,footbridge over the road,0,,False
+206,Normal road,footbridge over the road,1,Naradhiwas Rajanagarindra Road,False
+211,Normal road,footbridge over the road,1,Ratchadaphisek Road,False
+212,Normal road,footbridge over the road,1,Ratchadaphisek Road,False
+215,Normal road,footbridge over the road,1,Ratchadaphisek Road,False
+219,Normal road,footbridge over the road,1,Ratchadaphisek Road,False
+224,Normal road,footbridge over the road,2,Ratchadaphisek Road; Soi Ratchadaphisek 32,True
+225,Normal road,footbridge over the road,1,Ratchadaphisek Road,False
+228,Normal road,no intersection word in the name,0,,False
+230,Normal road,side-street (soi) entrance on a main road,1,Rama V Road,False
+233,Normal road,no intersection word in the name,1,Rama V Road,False
+239,Normal road,footbridge over the road,1,Phaya Thai Road,False
+250,Normal road,footbridge over the road,0,,False
+251,Normal road,footbridge over the road,0,,False
+256,Normal road,footbridge over the road,1,Phetchaburi Road,False
+26,Intersection,name contains 'แยก',3,Charoen Nakhon Road; Mahaisawan Road; Rama III Road,True
+277,Intersection,name contains 'แยก',3,Phaya Thai Road; Ratchawithi Road; Victory Monument Circle,True
+301,Intersection,name contains 'แยก',2,Nakhon Ratchasima Road; Uthong Nok Road,True
+32,Intersection,name contains 'แยก',1,Thoet Thai Road,False
+332,Intersection,name contains 'แยก',2,Nakhon Chai Si Road; Rama V Road,True
+36,Intersection,name contains 'แยก',2,Ratchadaphisek Road; Ratchaphruek Road,True
+363,Intersection,name contains 'แยก',2,Rama V Road; Sukhothai Road,True
+370,Intersection,name contains 'แยก',2,Krung Kasem Road; Sam Sen Road,True
+371,Intersection,name contains 'แยก',2,Krung Kasem Road; Sam Sen Road,True
+395,Intersection,name contains 'แยก',2,Bamrung Mueang Road; Siriphong Road,True
+411,Normal road,no intersection word in the name,1,Phra Athit Road,False
+412,Normal road,no intersection word in the name,1,Phra Athit Road,False
+413,Normal road,no intersection word in the name,1,Tanao Road,False
+414,Normal road,no intersection word in the name,1,Memorial Bridge,False
+432,Intersection,name contains 'แยก',3,Phaya Thai Road; Rama IV Road; Si Phraya Road,True
+500,Intersection,name contains 'แยก',3,Nikhom Makkasan Road; Phetchaburi Road; Soi Sukhumvit 3,True
+529,Intersection,name contains 'จุดตัด',4,Borommaratchachonnani Elevated Highway; Borommaratchachonnani Road; Borommaratchachonnani Road (frontage); Phutthamonthon Sai 2 Road,True
+542,Intersection,name contains 'แยก',2,Lang Suan Road; Sarasin Road,True
+546,Intersection,name contains 'แยก',2,Phitsanulok Road; Rama V Road,True
+556,Intersection,name contains 'แยก',1,Sam Sen Road,False
+569,Intersection,name contains 'แยก',3,Chakkraphatdiphong Road; Ratchadamnoen Nok Avenue; Wisut Kasat Road,True
+572,Intersection,English name contains 'intersection',3,Borommaratchachonnani Elevated Highway; Borommaratchachonnani Road; Borommaratchachonnani Road (frontage),True
+576,Intersection,name contains 'แยก',2,Chakrabongse Road; Phra Sumen Road,True
+595,Intersection,name contains 'แยก',2,Itsaraphap Road; Prajadhipok Road,True
+599,Intersection,name contains 'แยก',3,Mahesak Road; Si Lom Road; Surasak Road,True
+603,Intersection,name contains 'แยก',2,Naradhiwas Rajanagarindra Road; Si Lom Road,True
+604,Intersection,name contains 'แยก',2,Naradhiwas Rajanagarindra Road; Si Lom Road,True
+619,Intersection,name contains 'แยก',1,Henri Dunant Road,False
+630,Intersection,name contains 'แยก',3,Amnuay Songkhram Road; Rama V Road; Set Siri Road,True
+68,Intersection,checked by hand: located at Worachak intersection (camera_locations.py); Luang and Worachak roads meet here,2,Luang Road; Worachak Road,True
+70,Normal road,no intersection word in the name,1,Sam Sen Road,False
+75,Intersection,name contains 'แยก',3,Chaloem Mahanakhon Expressway; Naradhiwas Rajanagarindra Road; Ratchadaphisek Road,True
+82,Normal road,footbridge over the road,0,,False
+88,Intersection,name contains 'แยก',2,Chan Road; Sathu Pradit Road,True
+913,Intersection,name contains 'แยก',3,Chakkrawat Road; Charoen Krung Road; Worachak Road,True
+915,Intersection,checked by hand: Wongwian Yai roundabout,2,Intharaphithak Road; Wong Wian Yai Circle,True
+938,Intersection,checked by hand: name lists two crossing roads: Ramkhamhaeng x Rama 9,3,Rama IX Road; Ramkhamhaeng Road; Sirat Expressway,True
+939,Intersection,name contains 'แยก',2,Ramkhamhaeng Road; Soi Ramkhamhaeng 65,True

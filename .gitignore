@@ -1,0 +1,38 @@
+# ---------------------------------------------------------------
+# Not uploaded: too big for GitHub, private, licensed, or rebuilt by the scripts
+# ---------------------------------------------------------------
+
+# Python environments (CPU: .venv, AMD ROCm GPU: .venv-gpu) - recreate from requirements.txt
+.venv/
+.venv-gpu/
+__pycache__/
+*.pyc
+
+# The 61,319 CCTV pictures (course dataset; real people and number plates)
+cctv_images/
+
+# RF-DETR 2XLarge weights: Roboflow Platform Model License, may not be re-distributed.
+# They download automatically the first time compare_detectors.py runs.
+models/
+
+# Local settings and logs
+.claude/
+run_logs/
+
+# Demo data: rebuilt by make_demo_data.py
+data_demo/
+
+# 2 GB of Step 3 runs per detector/threshold: python make_detector_variants.py
+data/variants/
+# Local backup and the first author's partial run (Mac paths)
+data/_backup_before_placeholder_fix/
+data/_original_author_run/
+# Caches and files the steps rebuild
+data/osm_cache/
+data/air4thai_ca_bundle.pem
+data/image_quality.csv
+data/detections.csv
+# 1.5 GB of raw RF-DETR boxes; boxes_by_camera/ keeps them per camera
+data/detector_comparison/rfdetr_all_boxes.csv
+data/detector_comparison/yolo_all_boxes.parquet
+data/detector_comparison/rfdetr_all_done.csv

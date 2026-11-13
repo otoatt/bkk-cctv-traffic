@@ -1,0 +1,24 @@
+date,holiday_name,holiday_type,source,is_public_holiday
+2026-01-01,วันขึ้นปีใหม่,Public Holiday,holidays package,True
+2026-01-02,วันหยุดพิเศษ (เพิ่มเติม),Public Holiday,holidays package,True
+2026-01-10,วันเด็กแห่งชาติ,Public Holiday,holidays package,True
+2026-03-03,วันมาฆบูชา,Public Holiday,holidays package,True
+2026-04-06,วันพระบาทสมเด็จพระพุทธยอดฟ้าจุฬาโลกมหาราช และวันที่ระลึกมหาจักรีบรมราชวงศ์,Public Holiday,holidays package,True
+2026-04-13,วันสงกรานต์,Public Holiday,holidays package,True
+2026-04-14,วันสงกรานต์,Public Holiday,holidays package,True
+2026-04-15,วันสงกรานต์,Public Holiday,holidays package,True
+2026-05-01,วันแรงงานแห่งชาติ,Public Holiday,holidays package,True
+2026-05-04,วันฉัตรมงคล,Public Holiday,holidays package,True
+2026-05-31,วันวิสาขบูชา,Public Holiday,holidays package,True
+2026-06-01,ชดเชยวันวิสาขบูชา,Public Holiday,holidays package,True
+2026-06-03,วันเฉลิมพระชนมพรรษาสมเด็จพระนางเจ้าสุทิดา พัชรสุธาพิมลลักษณ พระบรมราชินี,Public Holiday,holidays package,True
+2026-07-28,วันเฉลิมพระชนมพรรษาพระบาทสมเด็จพระปรเมนทรรามาธิบดีศรีสินทรมหาวชิราลงกรณ พระวชิรเกล้าเจ้าอยู่หัว,Public Holiday,holidays package,True
+2026-07-29,วันอาสาฬหบูชา,Public Holiday,holidays package,True
+2026-07-30,วันเข้าพรรษา,Public Holiday,holidays package,True
+2026-08-12,วันเฉลิมพระชนมพรรษาสมเด็จพระบรมราชชนนีพันปีหลวง; วันแม่แห่งชาติ,Public Holiday,holidays package,True
+2026-10-13,วันนวมินทรมหาราช,Public Holiday,holidays package,True
+2026-10-23,วันปิยมหาราช,Public Holiday,holidays package,True
+2026-12-05,วันคล้ายวันเฉลิมพระชนมพรรษาพระบาทสมเด็จพระบรมชนกาธิเบศร มหาภูมิพลอดุลยเดชมหาราช บรมนาถบพิตร; วันชาติ; วันพ่อแห่งชาติ,Public Holiday,holidays package,True
+2026-12-07,ชดเชยวันคล้ายวันเฉลิมพระชนมพรรษาพระบาทสมเด็จพระบรมชนกาธิเบศร มหาภูมิพลอดุลยเดชมหาราช บรมนาถบพิตร; ชดเชยวันชาติ; ชดเชยวันพ่อแห่งชาติ,Public Holiday,holidays package,True
+2026-12-10,วันรัฐธรรมนูญ,Public Holiday,holidays package,True
+2026-12-31,วันสิ้นปี,Public Holiday,holidays package,True

@@ -1,0 +1,5 @@
+﻿model,device,ms per picture,pictures per second,"hours for all 59,680 pictures"
+YOLOv8s,GPU: AMD Radeon RX 9070 XT,25.7,38.9,0.43
+RF-DETR 2XLarge,GPU: AMD Radeon RX 9070 XT,127.9,7.8,2.12
+YOLOv8s,"CPU: AMD Ryzen 7 9700X 8-Core Processor",36.4,27.5,0.6
+RF-DETR 2XLarge,"CPU: AMD Ryzen 7 9700X 8-Core Processor",906.4,1.1,15.03

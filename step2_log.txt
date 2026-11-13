@@ -1,0 +1,35 @@
+100 cameras, dates 2026-08-25 to 2026-08-31
+2.1 Weather...
+Downloading weather for 11 grid cells, 2026-08-25 to 2026-08-31
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+  got 168 hours from archive-api.open-meteo.com
+2.2 Modelled air quality...
+Downloading modelled air quality for 11 grid cells
+2.3 Air4Thai measured PM2.5...
+  Error from http://air4thai.pcd.go.th/services/getNewAQI_JSON.php: HTTPSConnectionPool(host='air4thai.pcd.go.th', port=443): Max retries exceeded with url: /services/getNewAQI_JSON.php (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1082)'))) (attempt 1)
+  Error from http://air4thai.pcd.go.th/services/getNewAQI_JSON.php: HTTPSConnectionPool(host='air4thai.pcd.go.th', port=443): Max retries exceeded with url: /services/getNewAQI_JSON.php (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1082)'))) (attempt 2)
+  Error from http://air4thai.pcd.go.th/services/getNewAQI_JSON.php: HTTPSConnectionPool(host='air4thai.pcd.go.th', port=443): Max retries exceeded with url: /services/getNewAQI_JSON.php (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1082)'))) (attempt 3)
+  could not read the Air4Thai station list
+2.4 Holidays...
+  scraping failed: Couldn't find a tree builder with the features you requested: lxml. Do you need to install a parser library?
+  using the `holidays` package instead
+Traceback (most recent call last):
+  File "/Users/veer/Desktop/Data Sci/bkk_cctv_project/step2_web_scraping.py", line 604, in <module>
+    main()
+    ~~~~^^
+  File "/Users/veer/Desktop/Data Sci/bkk_cctv_project/step2_web_scraping.py", line 591, in main
+    holidays_table = collect_holidays(start_date, end_date)
+  File "/Users/veer/Desktop/Data Sci/bkk_cctv_project/step2_web_scraping.py", line 395, in collect_holidays
+    table = holidays_from_package(year)
+  File "/Users/veer/Desktop/Data Sci/bkk_cctv_project/step2_web_scraping.py", line 375, in holidays_from_package
+    import holidays as holidays_package
+ModuleNotFoundError: No module named 'holidays'
