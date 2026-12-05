@@ -704,6 +704,60 @@ def collect_osm_features(cameras):
 
 
 # %% [markdown]
+# ## 2.6 Traffic lights (OpenStreetMap Overpass API)
+# Bangkok does not publish a list of its traffic lights, so we take every node tagged
+# highway=traffic_signals in OpenStreetMap around the cameras. For each camera we save the
+# distance to the nearest mapped traffic light and how many are within 100 m.
+#
+# OpenStreetMap is volunteer-mapped and incomplete here: only about 20 of the 51
+# intersection cameras have a mapped light within 100 m, so "no light mapped" does not
+# prove there is no light.
+
+# %%
+TRAFFIC_SIGNALS_CSV = os.path.join(config.DATA_DIR, "traffic_signals.csv")
+CAMERA_SIGNALS_CSV = os.path.join(config.DATA_DIR, "camera_signals.csv")
+SIGNAL_RADIUS_METERS = 100
+
+
+def collect_traffic_signals(cameras):
+    bbox = area_around_cameras(cameras, 1000)
+    query = f'[out:json][timeout:120];node["highway"="traffic_signals"]({bbox});out;'
+    content = run_overpass(query, label="OSM traffic signals")
+    if content is None:
+        print("  no traffic-signal data")
+        return None, None
+
+    signals = pd.DataFrame([{
+        "osm_id": element["id"],
+        "lat": element["lat"],
+        "lon": element["lon"],
+        "name": element.get("tags", {}).get("name", ""),
+    } for element in content["elements"]])
+    print(f"  {len(signals)} traffic lights in the camera area")
+
+    rows = []
+    for _, camera in cameras.iterrows():
+        distances_m = haversine_km(camera["lat"], camera["lon"], signals["lat"], signals["lon"]) * 1000
+        rows.append({
+            "camera_id": camera["camera_id"],
+            "nearest_signal_m": round(float(distances_m.min()), 1),
+            f"signals_within_{SIGNAL_RADIUS_METERS}m": int((distances_m <= SIGNAL_RADIUS_METERS).sum()),
+        })
+    per_camera = pd.DataFrame(rows)
+    per_camera["has_signal_nearby"] = per_camera[f"signals_within_{SIGNAL_RADIUS_METERS}m"] > 0
+    print(f"  cameras with a mapped traffic light within {SIGNAL_RADIUS_METERS} m: "
+          f"{int(per_camera['has_signal_nearby'].sum())} of {len(per_camera)}")
+    return signals, per_camera
+
+
+def save_traffic_signals(cameras):
+    signals, per_camera = collect_traffic_signals(cameras)
+    if signals is not None:
+        signals.to_csv(TRAFFIC_SIGNALS_CSV, index=False, encoding="utf-8")
+        per_camera.to_csv(CAMERA_SIGNALS_CSV, index=False)
+
+
+# %% [markdown]
 # ## Run everything
 
 # %%
@@ -739,9 +793,18 @@ def main():
     osm = collect_osm_features(cameras)
     osm.to_csv(OSM_CSV, index=False)
 
+    print("2.6 Traffic lights (OpenStreetMap)...")
+    save_traffic_signals(cameras)
+
     cameras.to_csv(CAMERA_GRID_CSV, index=False)
     print("Done. Files saved in", config.DATA_DIR)
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if "--signals-only" in sys.argv:
+        # Only part 2.6, keeping everything else Step 2 already downloaded
+        print("2.6 Traffic lights (OpenStreetMap)...")
+        save_traffic_signals(load_cameras())
+    else:
+        main()

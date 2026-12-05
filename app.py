@@ -132,6 +132,8 @@ city_hourly = load_csv("city_hourly.csv", ["timestamp_hour"], ANALYSIS_DIR)
 rain_by_camera = load_csv("rain_effect_by_camera.csv", folder=ANALYSIS_DIR)
 holidays = load_csv("holidays.csv")
 osm = load_csv("osm_features.csv")
+camera_signals = load_csv("camera_signals.csv")      # Step 2.6: nearest mapped traffic light per camera
+traffic_signals = load_csv("traffic_signals.csv")    # Step 2.6: OpenStreetMap traffic lights
 summary = load_summary(ANALYSIS_DIR)
 
 # ------------------------------------------------------------------
@@ -380,24 +382,65 @@ with tabs[0]:
         st.graphviz_chart("""
         digraph {
             rankdir=TB; node [shape=box, style="rounded,filled", fillcolor="#eef3fb", fontname="Helvetica", fontsize=10];
-            raw [label="62k raw CCTV images\\n(100 cameras)", fillcolor="#fde8d8"];
-            de [label="1. Data engineering\\ninventory · timestamps · quality flags\\nYOLOv8 detection"];
-            ws [label="Web scraping / APIs\\nOpen-Meteo weather + air · Air4Thai\\ntimeanddate holidays · OpenStreetMap", fillcolor="#fde8d8"];
-            ds [label="2. Data science\\nhourly table · rain effect · PM2.5 lag\\nKMeans · Random Forest · anomalies"];
-            viz [label="3. Streamlit dashboard", fillcolor="#e3f4e6"];
+            raw [label="GIVEN: 61k CCTV images\\n(100 BMA cameras, 25-31 Aug)", fillcolor="#fde8d8"];
+            de [label="1. Data engineering\\ncleaning flags · timestamps · camera locations\\nYOLOv8s + RF-DETR 2XLarge detection\\nintersection / normal road"];
+            ws [label="EXTERNAL: web scraping / APIs\\nOpen-Meteo weather + air quality\\nOpenStreetMap places, roads, traffic lights\\nBMA camera list · Nominatim", fillcolor="#fde8d8"];
+            ds [label="2. Data science\\nhourly table · rain effect · PM2.5 lag · jams\\nKMeans · Random Forest · anomalies\\ndetector comparison"];
+            viz [label="3. Streamlit dashboard\\n(detector + threshold filter)", fillcolor="#e3f4e6"];
             ins [label="4. Insights", fillcolor="#e3f4e6"];
-            raw -> de -> ds; ws -> ds; ds -> viz -> ins;
+            raw -> de -> ds; ws -> de; ws -> ds; ds -> viz -> ins;
         }
         """)
 
     st.subheader("Data sources")
+    st.caption("**Given** = provided by the course. **External** = collected by our own scripts (the required "
+               "web-scraping task: 6 working sources). **Produced by us** = made from the given and external data. "
+               "**Tool** = pretrained models we used.")
+    signal_status = "✅"
+    if camera_signals is not None and traffic_signals is not None:
+        signal_status = (f"✅ {len(traffic_signals)} lights; incomplete map "
+                         f"({int(camera_signals['has_signal_nearby'].sum())} of 100 cameras have one within 100 m)")
     sources = pd.DataFrame([
-        {"Source": "BMA traffic CCTV images", "Method": "Provided (scraped by course)", "Used for": "Vehicle / people counts, road occupancy, image quality"},
-        {"Source": "Open-Meteo Weather API", "Method": "REST API", "Used for": "Hourly rain, temperature, humidity, cloud, wind, sunrise/sunset"},
-        {"Source": "Open-Meteo Air Quality API", "Method": "REST API", "Used for": "Modelled PM2.5, PM10, NO2, CO for every camera"},
-        {"Source": "Air4Thai (Pollution Control Dept.)", "Method": "REST API", "Used for": "Measured PM2.5 at the nearest station"},
-        {"Source": "timeanddate.com", "Method": "HTML scraping (BeautifulSoup)", "Used for": "Thai public holidays"},
-        {"Source": "OpenStreetMap Overpass API", "Method": "REST API", "Used for": "Schools, malls, markets, offices, stations near each camera; road type"},
+        {"Data": "BMA traffic CCTV images", "Type": "Given",
+         "Method": "Course Google Drive (scraped from BMA Traffic by the course)",
+         "Status": f"✅ {len(inventory):,} pictures, 100 cameras, 25-31 Aug 2026" if inventory is not None else "✅",
+         "Used for": "Everything: vehicle and people counts, road occupancy, image quality"},
+        {"Data": "Open-Meteo Weather API", "Type": "External", "Method": "REST API",
+         "Status": "✅ hourly, 11 weather grid cells",
+         "Used for": "Rain effect, day/night from sunrise and sunset, prediction features"},
+        {"Data": "Open-Meteo Air Quality API", "Type": "External", "Method": "REST API",
+         "Status": "✅ hourly, modelled (Copernicus CAMS)", "Used for": "Traffic vs PM2.5 lag"},
+        {"Data": "OpenStreetMap Overpass API: places, roads, train stations", "Type": "External",
+         "Method": "REST API (Overpass QL)", "Status": "✅ 100 cameras",
+         "Used for": "Places tab, prediction features"},
+        {"Data": "OpenStreetMap Overpass API: traffic lights", "Type": "External", "Method": "REST API (Overpass QL)",
+         "Status": signal_status, "Used for": "Traffic lights: queues or jams (Intersections tab)"},
+        {"Data": "BMA Traffic camera list (bmatraffic.com)", "Type": "External",
+         "Method": "Web scraping (camera list in the map page's JavaScript)", "Status": "✅ 477 cameras",
+         "Used for": "Camera coordinates and English names"},
+        {"Data": "OpenStreetMap Nominatim", "Type": "External", "Method": "Geocoding API",
+         "Status": "✅ cameras missing from the BMA list", "Used for": "Camera coordinates"},
+        {"Data": "Air4Thai (Pollution Control Dept.)", "Type": "External", "Method": "REST API",
+         "Status": "⚠️ station list only (89 stations); the hourly PM2.5 history returned no data",
+         "Used for": "Not used (modelled PM2.5 used instead)"},
+        {"Data": "timeanddate.com holidays", "Type": "External", "Method": "HTML scraping (BeautifulSoup)",
+         "Status": "⚠️ page no longer has the holiday table; Python `holidays` package used instead",
+         "Used for": "Holiday flag (no public holiday in 25-31 Aug)"},
+        {"Data": "Vehicle and people counts per picture", "Type": "Produced by us",
+         "Method": "YOLOv8s and RF-DETR 2XLarge on the given pictures", "Status": "✅ 60,232 usable pictures",
+         "Used for": "All traffic charts (sidebar chooses the detector)"},
+        {"Data": "Cleaning flags and image quality", "Type": "Produced by us", "Method": "Step 1",
+         "Status": "✅ blank / frozen / placeholder / dark", "Used for": "Data quality tab"},
+        {"Data": "Intersection / normal road labels", "Type": "Produced by us",
+         "Method": "Camera names, checked against OpenStreetMap", "Status": "✅ 51 / 49 cameras",
+         "Used for": "Intersections tab, sidebar filter"},
+        {"Data": "Hourly table, clusters, models, anomalies, insights", "Type": "Produced by us", "Method": "Step 3",
+         "Status": "✅", "Used for": "Most tabs"},
+        {"Data": "YOLOv8s (Ultralytics, COCO)", "Type": "Tool", "Method": "Pretrained object detector",
+         "Status": "✅", "Used for": "Counting objects"},
+        {"Data": "RF-DETR 2XLarge (Roboflow)", "Type": "Tool",
+         "Method": "Pretrained object detector (Platform Model License)", "Status": "✅",
+         "Used for": "Counting objects, detector comparison"},
     ])
     st.dataframe(sources, hide_index=True, width="stretch")
 
@@ -970,6 +1013,13 @@ with tabs[10]:
                     if column == "camera_id":
                         continue
                     osm_rows.append({"what is around": column, "value": str(camera_osm[column].iloc[0])})
+                if camera_signals is not None:
+                    camera_light = camera_signals[camera_signals["camera_id"] == camera_id]
+                    if len(camera_light) > 0:
+                        osm_rows.append({"what is around": "nearest mapped traffic light (m)",
+                                         "value": f"{camera_light['nearest_signal_m'].iloc[0]:.0f}"})
+                        osm_rows.append({"what is around": "traffic lights within 100 m",
+                                         "value": str(camera_light['signals_within_100m'].iloc[0])})
                 st.dataframe(pd.DataFrame(osm_rows), hide_index=True, width="stretch")
     with right:
         camera_profile = one.groupby("hour")[main_metric].mean().reset_index()
@@ -1096,6 +1146,23 @@ def long_crowded_spells_per_camera(images_table):
     return long_spells.reindex(table["camera_id"].unique(), fill_value=0)
 
 
+@st.cache_data(show_spinner=False)
+def crowded_spells_per_camera(images_table):
+    """Per camera: all crowded spells, single-picture ones (likely a red-light queue) and 30+ minute ones (jams)."""
+    table = images_table.sort_values(["camera_id", "timestamp"]).reset_index(drop=True)
+    top_10_percent = table.groupby("camera_id")["occupancy"].transform(lambda s: s.quantile(0.9))
+    crowded = table["occupancy"] >= top_10_percent
+    gap_minutes = table.groupby("camera_id")["timestamp"].diff().dt.total_seconds() / 60
+    new_spell = (crowded != crowded.groupby(table["camera_id"]).shift()) | (gap_minutes > 15) | gap_minutes.isna()
+    spell_id = new_spell.cumsum()
+    spells = table[crowded].assign(spell_id=spell_id[crowded]).groupby("spell_id").agg(
+        camera_id=("camera_id", "first"), snapshots=("timestamp", "size"))
+    per_camera = spells.groupby("camera_id")["snapshots"].agg(
+        spells="size", short=lambda v: int((v == 1).sum()), long=lambda v: int((v >= 3).sum()))
+    per_camera["long_share"] = per_camera["long"] / per_camera["spells"]
+    return per_camera.reset_index()
+
+
 with tabs[11]:
     st.subheader("Cameras at intersections vs on normal roads")
     if "location_type" not in hourly.columns:
@@ -1170,6 +1237,79 @@ with tabs[11]:
                              hover_name="camera_name", hover_data={"camera_id": True, "vehicles": ":.1f"},
                              color_discrete_map=type_colours, title="Where they are (size = vehicles per image)")
         st.plotly_chart(figure, width="stretch")
+
+        # ---------------- Traffic lights: queues or jams? ----------------
+        if camera_signals is not None and images_all is not None:
+            from scipy import stats as scipy_stats
+
+            st.divider()
+            st.subheader("Traffic lights: queues or jams?")
+            st.caption(
+                "A red light makes a queue that clears within minutes; a jam stays. Pictures are 10 minutes apart, so "
+                "a crowded spell of one picture is probably a queue and one of 3+ pictures (30+ minutes) a jam "
+                "(crowded = this camera's top 10% road occupancy). Traffic lights come from OpenStreetMap (Step 2.6), "
+                f"which is incomplete in Bangkok: {int(camera_signals['has_signal_nearby'].sum())} of 100 cameras have "
+                "a mapped light within 100 m, so 'no light mapped' does not prove there is no light."
+            )
+            spells_table = crowded_spells_per_camera(images_all[["camera_id", "timestamp", "occupancy"]])
+            spells_table = spells_table.merge(camera_signals, on="camera_id", how="left")
+            spells_table["location_type"] = spells_table["camera_id"].map(location_by_camera).fillna("Unknown")
+            spells_table = spells_table[spells_table["camera_id"].isin(hourly["camera_id"].unique())]
+            spells_table["group"] = np.where(
+                spells_table["location_type"] != "Intersection", "Normal road",
+                np.where(spells_table["has_signal_nearby"] == True, "Intersection, light mapped",
+                         "Intersection, no light mapped"))
+            group_order = ["Intersection, light mapped", "Intersection, no light mapped", "Normal road"]
+
+            left, right = st.columns(2)
+            with left:
+                by_group = spells_table.groupby("group").agg(
+                    cameras=("camera_id", "size"), long_share=("long_share", "mean"), short=("short", "mean")
+                ).reindex(group_order).dropna(how="all").reset_index()
+                figure = px.bar(by_group, x="group", y="long_share", text="cameras",
+                                title="Share of crowded spells that last 30+ minutes",
+                                labels={"long_share": "Share of crowded spells", "group": ""},
+                                color="group", color_discrete_sequence=["#26a69a", "#d62728", "#1f77b4"])
+                figure.update_traces(texttemplate="%{text} cameras", textposition="outside")
+                figure.update_yaxes(tickformat=".0%")
+                figure.update_layout(showlegend=False)
+                st.plotly_chart(figure, width="stretch")
+
+                tests = []
+                with_light = spells_table[spells_table["has_signal_nearby"] == True]["long_share"].dropna()
+                without_light = spells_table[spells_table["has_signal_nearby"] != True]["long_share"].dropna()
+                junctions = spells_table[spells_table["location_type"] == "Intersection"]
+                junction_light = junctions[junctions["has_signal_nearby"] == True]["long_share"].dropna()
+                junction_none = junctions[junctions["has_signal_nearby"] != True]["long_share"].dropna()
+                for name, a, b in [("All cameras: light mapped vs not", with_light, without_light),
+                                   ("Intersections only: light mapped vs not", junction_light, junction_none)]:
+                    if len(a) >= 3 and len(b) >= 3:
+                        p_value = scipy_stats.mannwhitneyu(a, b, alternative="two-sided").pvalue
+                        tests.append(f"{name}: {a.mean():.1%} vs {b.mean():.1%} of spells last 30+ min "
+                                     f"(Mann-Whitney p = {p_value:.3f}{', significant' if p_value < 0.05 else ', not significant'})")
+                for line in tests:
+                    st.markdown(f"- {line}")
+            with right:
+                if traffic_signals is not None:
+                    lights = traffic_signals.assign(kind="Traffic light (OpenStreetMap)", size=1.0, label="traffic light")
+                    camera_points = cameras.copy() if cameras is not None else None
+                    if camera_points is not None:
+                        camera_points["camera_id"] = camera_points["camera_id"].astype(str)
+                        camera_points = camera_points.merge(camera_signals, on="camera_id", how="left")
+                        camera_points["kind"] = np.where(camera_points["has_signal_nearby"] == True,
+                                                         "Camera with a light within 100 m", "Camera, no light mapped")
+                        camera_points["size"] = 6.0
+                        camera_points["label"] = camera_points["camera_id"] + " - " + \
+                            camera_points["camera_id"].map(camera_names).fillna("")
+                        points = pd.concat([lights[["lat", "lon", "kind", "size", "label"]],
+                                            camera_points[["lat", "lon", "kind", "size", "label"]]], ignore_index=True)
+                        figure = scatter_map(points.dropna(subset=["lat", "lon"]), lat="lat", lon="lon", color="kind",
+                                             size="size", size_max=9, hover_name="label",
+                                             color_discrete_map={"Traffic light (OpenStreetMap)": "#9e9e9e",
+                                                                 "Camera with a light within 100 m": "#26a69a",
+                                                                 "Camera, no light mapped": "#d62728"},
+                                             title=f"{len(traffic_signals)} mapped traffic lights and the 100 cameras")
+                        st.plotly_chart(figure, width="stretch")
 
         with st.expander("Which camera is which, and why"):
             table = location_types.copy()
