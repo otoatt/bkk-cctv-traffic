@@ -25,10 +25,10 @@ Google shows a typical week, so this does not test whether the cameras spot a ja
 | Required component | Where | What it does |
 |---|---|---|
 | 1. Data engineering | `step1_data_engineering` | Image inventory, timestamp parsing (file name → EXIF → file date), camera location lookup, quality measures (brightness, contrast, sharpness, colourfulness, perceptual hash), flags for corrupt / blank / frozen / offline-placeholder / duplicate / dark images, YOLOv8 detection with resume, traffic-light colour, clean table with time features |
-| Web scraping (required) | `step2_web_scraping` | 5 sources: Open-Meteo weather API, Open-Meteo air-quality API, Air4Thai measured PM2.5 API, timeanddate.com holidays (BeautifulSoup HTML scraping), OpenStreetMap Overpass API |
+| Web scraping (required) | `step2_web_scraping`, `scrape_google_traffic.py` | Google Maps typical traffic with Selenium (`scrape_google_traffic.py`; `google_own_road.py` keeps the camera's own road), plus 5 sources in Step 2: Open-Meteo weather API, Open-Meteo air-quality API, Air4Thai measured PM2.5 API, timeanddate.com holidays (BeautifulSoup HTML scraping), OpenStreetMap Overpass API |
 | 2. Data science | `step3_data_science` | Hourly camera table, rain effect vs a camera×hour baseline (Mann-Whitney test), traffic→PM2.5 lag correlation with the daily cycle removed, KMeans on daily traffic shape (k by silhouette), Baseline vs Linear Regression vs Decision Tree vs Random Forest vs Gradient Boosting with a time-based split, robust-z anomaly detection, auto-written insights |
-| 3. Visualization | `app.py` | 7-tab Streamlit dashboard with sidebar filters; the Summary tab is the main page (`answer_tab.py`; its external-data section uses `analyse_external.py`) and the other tabs support it |
-| 4. Insights | Dashboard "Summary" tab, the "In short" box of every other tab, and `data/analysis_summary.json` | Generated from the real numbers each time Step 3 runs |
+| 3. Visualization | `app.py` | 8-tab Streamlit dashboard with a Filters button; the Summary tab is the main page (`summary_tab.py`, with the results of `analyse_by_type.py` and `analyse_external.py`) and the other tabs support it |
+| 4. Insights | Dashboard "Summary" tab, the "In short" box of every other tab, and `data/variants/rfdetr_0.25/analysis_summary.json` | Generated from the real numbers each time Step 3 runs |
 
 ## Files
 
@@ -79,8 +79,8 @@ The repository holds the code and only the data files the dashboard reads (the l
 - **Placeholder fix (Step 1):** "camera offline" placeholders are now pictures with *exactly* the same pixels in
   3+ cameras. The first rule matched a 9×8 dHash, which removed 552 real road pictures; 60,232 pictures are now
   usable (98.2%). `removed_image_examples.py` draws an example of every cleaning rule.
-- **Intersection vs normal road:** `camera_location_type.py` (camera names + OpenStreetMap check), with a sidebar
-  filter and its own dashboard tab.
+- **Intersection vs normal road:** `camera_location_type.py` (camera names + OpenStreetMap check), with a dashboard
+  filter.
 - **RF-DETR 2XLarge vs YOLOv8s:** `compare_detectors.py` runs both detectors on every usable picture and keeps every
   box's confidence. `config.py` sets RF-DETR's confidence threshold (0.25) and the hidden tabs for the whole
   dashboard; `make_detector_variants.py` re-runs Step 3 for every choice. RF-DETR finds ~4x more motorcycles
@@ -118,4 +118,5 @@ synthetic and is used only for testing the dashboard. All results shown in the p
 The pictures and the camera locations (`cctv_info.csv`) were given for the course.
 Weather and air quality data by [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0; air quality from Copernicus CAMS).
 Measured PM2.5 from Air4Thai, Pollution Control Department. Holidays from timeanddate.com.
-Map data © OpenStreetMap contributors (ODbL). Object detection with Ultralytics YOLOv8 (COCO pre-trained).
+Map data © OpenStreetMap contributors (ODbL). Typical traffic from Google Maps.
+Object detection with RF-DETR 2XLarge (Roboflow, COCO pre-trained); Ultralytics YOLOv8 was used in the first run.
