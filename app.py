@@ -258,8 +258,7 @@ selected_cameras = filters.multiselect(
     format_func=lambda camera_id: f"{camera_id} - {camera_names.get(camera_id, '')}",
 )
 
-main_metric = filters.selectbox("What to show", list(METRIC_LABELS.keys()),
-                                   format_func=lambda key: METRIC_LABELS[key])
+main_metric = "vehicles"      # what the Traffic tab and the Roads & places time-of-day chart show
 
 
 
