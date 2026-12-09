@@ -696,23 +696,31 @@ def show_roads():
     with left:
         if spells is not None and camera_signals is not None:
             st.subheader("Does a traffic light matter?")
-            st.markdown("**Crowded times that last 30 minutes or more**")
+            st.markdown("**When a camera gets crowded, how often does it stay crowded for 30 minutes or more?**")
             group = np.where(spells["location_type"] != "Intersection", "Normal road",
                              np.where(spells["has_signal_nearby"] == True, "Intersection, light on map",
                                       "Intersection, no light on map"))
             by_group = spells.groupby(group)["long_share"].agg(["mean", "size"])
-            figure = go.Figure(go.Bar(x=by_group["mean"], y=[f"{name} ({size})" for name, size in by_group["size"].items()],
-                                      orientation="h", marker_color=[BLUE if name == "Normal road" else ORANGE for name in by_group.index],
-                                      texttemplate="%{x:.1%}", textposition="outside",
-                                      hovertemplate="%{y}: <b>%{x:.1%}</b><extra></extra>"))
-            figure.update_xaxes(range=[0, by_group["mean"].max() * 1.2], tickformat=".0%")
+            out_of_100 = by_group["mean"] * 100
+            figure = go.Figure(go.Bar(x=out_of_100, y=[f"{name.replace(', ', ',<br>')}<br>({size} cameras)" for name, size in by_group["size"].items()],
+                                      orientation="h", cliponaxis=False, marker_color=[BLUE if name == "Normal road" else ORANGE for name in by_group.index],
+                                      texttemplate="%{x:.0f} in 100", textposition="outside",
+                                      hovertemplate="%{y}: <b>%{x:.1f}</b> of every 100 crowded times<extra></extra>"))
+            figure.update_xaxes(range=[0, out_of_100.max() * 1.45], title="Out of every 100 crowded times")
             simple_layout(figure, 300)
             figure.update_layout(margin_t=10)
             st.plotly_chart(figure, width="stretch", key="roads_lights")
-            st.caption("Crowded = one of that camera's 10% fullest pictures. The bars show what share of the crowded times lasted "
-                       "30 minutes or more (3+ pictures in a row). The number of cameras is in brackets. "
-                       "A red-light queue clears in minutes, but a jam stays. OpenStreetMap's "
-                       "list of lights is not complete, so “no light on map” does not prove there is no light.")
+            how_to_read = ""
+            if {"Normal road", "Intersection, light on map", "Intersection, no light on map"} <= set(out_of_100.index):
+                road, light, no_light = (out_of_100[name] for name in
+                                         ["Normal road", "Intersection, light on map", "Intersection, no light on map"])
+                how_to_read = (f"On normal roads, {road:.0f} of every 100 crowded times lasted 30 minutes or more (a jam). "
+                               f"At intersections it is only {no_light:.0f} without a light on the map and {light:.0f} with one, "
+                               "so the crowd there usually clears quickly, like a red-light queue. A light on the map makes "
+                               f"{'little' if abs(light - no_light) < 2 else 'some'} difference. ")
+            st.caption(how_to_read + "Crowded = one of that camera's 10% fullest pictures. The pictures are about 10 minutes "
+                       "apart, so 30 minutes = 3 crowded pictures in a row. OpenStreetMap's list of lights is not complete, "
+                       "so “no light on map” does not prove there is no light.")
     with right:
         if osm is not None:
             st.subheader("Do nearby places matter?")
