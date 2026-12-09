@@ -676,43 +676,21 @@ def show_roads():
     if images_all is not None:
         spells = spells_with_places()
         spells = spells[spells["camera_id"].isin(hourly["camera_id"].unique())]
-        jams = spells.groupby("location_type")["long"].mean()
     if len(kinds) == 2:
         road, junction = averages.loc["Normal road"], averages.loc["Intersection"]
         text = (f"an intersection picture has {junction['vehicles']:.1f} vehicles on average, and a normal-road picture "
                 f"{road['vehicles']:.1f}.")
-        if spells is not None:
-            text += (f" But normal roads are crowded for 30 minutes or more {jams['Normal road']:.1f} times a week per camera, "
-                     f"and intersections {jams['Intersection']:.1f} times.")
         in_short(text)
 
     st.subheader("Normal roads and intersections")
-    left, right = st.columns(2, gap="large")
-    with left:
-        st.markdown(f"**{METRIC_LABELS[main_metric]}, by time of day**")
-        profile = hourly.groupby(["location_type", "hour"])[main_metric].mean().reset_index()
-        figure = px.line(profile, x="hour", y=main_metric, color="location_type", markers=True, color_discrete_map=colours,
-                         category_orders={"location_type": kinds}, labels={main_metric: METRIC_LABELS[main_metric], "location_type": ""})
-        figure.update_yaxes(rangemode="tozero", title="")
-        hour_axis(figure)
-        simple_layout(figure)
-        st.plotly_chart(figure, width="stretch", key="roads_hours")
-    with right:
-        if spells is not None:
-            st.markdown("**Long crowded times (30+ minutes) per camera in the week**")
-            values = jams.reindex(kinds)
-            figure = go.Figure(go.Bar(x=[f"{kind} ({int(averages.loc[kind, 'cameras'])} cameras)" for kind in kinds], y=values,
-                                      marker_color=[colours[kind] for kind in kinds], texttemplate="%{y:.1f}", textposition="outside",
-                                      hovertemplate="%{x}: <b>%{y:.1f}</b><extra></extra>"))
-            figure.update_yaxes(range=[0, values.max() * 1.2], title="Times in the week, per camera")
-            simple_layout(figure)
-            figure.update_layout(bargap=0.5)
-            st.plotly_chart(figure, width="stretch", key="roads_jams")
-            st.caption("How many times in the 7 days one camera was crowded for 30 minutes or more (the average of the "
-                       "cameras). Crowded = the picture is one of that camera's 10% fullest pictures. The pictures are "
-                       "about 10 minutes apart, so 30 minutes = 3 crowded pictures in a row; a red-light queue is "
-                       f"usually shorter. For example, {values.iloc[0]:.1f} means a {kinds[0].lower()} camera had about "
-                       f"{values.iloc[0]:.0f} long crowded times in the week.")
+    st.markdown(f"**{METRIC_LABELS[main_metric]}, by time of day**")
+    profile = hourly.groupby(["location_type", "hour"])[main_metric].mean().reset_index()
+    figure = px.line(profile, x="hour", y=main_metric, color="location_type", markers=True, color_discrete_map=colours,
+                     category_orders={"location_type": kinds}, labels={main_metric: METRIC_LABELS[main_metric], "location_type": ""})
+    figure.update_yaxes(rangemode="tozero", title="")
+    hour_axis(figure)
+    simple_layout(figure)
+    st.plotly_chart(figure, width="stretch", key="roads_hours")
 
     left, right = st.columns(2, gap="large")
     with left:
@@ -731,7 +709,9 @@ def show_roads():
             simple_layout(figure, 300)
             figure.update_layout(margin_t=10)
             st.plotly_chart(figure, width="stretch", key="roads_lights")
-            st.caption("The number of cameras is in brackets. A red-light queue clears in minutes, but a jam stays. OpenStreetMap's "
+            st.caption("Crowded = one of that camera's 10% fullest pictures. The bars show what share of the crowded times lasted "
+                       "30 minutes or more (3+ pictures in a row). The number of cameras is in brackets. "
+                       "A red-light queue clears in minutes, but a jam stays. OpenStreetMap's "
                        "list of lights is not complete, so “no light on map” does not prove there is no light.")
     with right:
         if osm is not None:
