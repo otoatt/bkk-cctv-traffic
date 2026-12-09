@@ -1,0 +1,11 @@
+﻿factor,location_type,measure,comparison,gap,low,high,clear
+rain,Main road,full,Rainy hours minus Dry hours,0.013,-0.156,0.105,False
+daylight,Main road,full,Daylight only minus Whole day,-0.014,-0.078,0.04,False
+daylight,Main road,vehicles,Daylight only minus Whole day,0.159,0.074,0.23,True
+road,Main road,full,Primary roads minus Secondary roads,0.45,-0.009,0.837,False
+rain,Intersection,full,Rainy hours minus Dry hours,0.039,-0.111,0.128,False
+daylight,Intersection,full,Daylight only minus Whole day,0.051,-0.036,0.12,False
+daylight,Intersection,vehicles,Daylight only minus Whole day,0.23,0.126,0.308,True
+road,Intersection,full,Primary roads minus Secondary roads,0.193,-0.103,0.56,False
+light,Intersection,full,Light on the map minus No light on the map,-0.014,-0.249,0.237,False
+type,All,full,Main road minus Intersection,0.152,-0.056,0.322,False

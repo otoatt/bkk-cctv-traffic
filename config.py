@@ -32,6 +32,19 @@ DATA_DIR = os.environ.get("BKK_DATA_DIR", REAL_DATA_DIR)
 SAMPLE_IMAGE_DIR = os.path.join(DATA_DIR, "samples")
 
 # ---------------------------------------------------------------
+# Dashboard settings
+# ---------------------------------------------------------------
+# To undo the changes of 8 December 2026, use:
+#   CONFIDENCE = 0.50
+#   SHOW_CONFIDENCE_SLIDER = True
+#   HIDDEN_TABS = []
+CONFIDENCE = 0.25                  # 0.25 or 0.50 (for another value, run analyse_by_type.py afterwards)
+SHOW_CONFIDENCE_SLIDER = False     # True = the sidebar has a slider again
+HIDDEN_TABS = ["Our data", "Camera groups", "Anomalies"]
+NEW_LOOK = True                    # False = the plain look with the sidebar again (look.py)
+SHORT_SUMMARY = True               # True = the short Summary page (summary_tab.py), False = the long one (answer_tab.py)
+
+# ---------------------------------------------------------------
 # Time settings
 # ---------------------------------------------------------------
 TIMEZONE = "Asia/Bangkok"

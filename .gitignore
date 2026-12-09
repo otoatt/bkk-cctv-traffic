@@ -22,17 +22,51 @@ run_logs/
 # Demo data: rebuilt by make_demo_data.py
 data_demo/
 
-# 2 GB of Step 3 runs per detector/threshold: python make_detector_variants.py
-data/variants/
-# Local backup and the first author's partial run (Mac paths)
-data/_backup_before_placeholder_fix/
-data/_original_author_run/
-# Caches and files the steps rebuild
-data/osm_cache/
-data/air4thai_ca_bundle.pem
-data/image_quality.csv
-data/detections.csv
-# 1.5 GB of raw RF-DETR boxes; boxes_by_camera/ keeps them per camera
-data/detector_comparison/rfdetr_all_boxes.csv
-data/detector_comparison/yolo_all_boxes.parquet
-data/detector_comparison/rfdetr_all_done.csv
+# Old copies of the dashboard (undo copies, kept only on our computer) and the slide pictures
+app_old.py
+answer_tab_old.py
+exports/
+
+# ---------------------------------------------------------------
+# data/: only the files the dashboard reads are uploaded.
+# Everything else in data/ is made again by the steps (and backups stay on our computer).
+# ---------------------------------------------------------------
+data/*
+!data/air_quality_hourly.csv
+!data/camera_grid.csv
+!data/camera_location_type.csv
+!data/camera_signals.csv
+!data/cctv_info.csv
+!data/google_traffic_by_type.csv
+!data/google_typical_traffic.csv
+!data/osm_features.csv
+!data/traffic_signals.csv
+!data/weather_hourly.csv
+# One example picture per camera (shown online, where the 61,319 pictures are not)
+!data/samples/
+# The match with Google at confidence 0.25 (analyse_by_type.py, analyse_external.py)
+!data/pattern_0.25/
+data/pattern_0.25/match_hours.csv
+# Step 3 at confidence 0.25 (make_detector_variants.py)
+!data/variants/
+data/variants/*
+!data/variants/rfdetr_0.25/
+data/variants/rfdetr_0.25/*
+!data/variants/rfdetr_0.25/analysis_hourly.csv
+!data/variants/rfdetr_0.25/analysis_summary.json
+!data/variants/rfdetr_0.25/anomalies.csv
+!data/variants/rfdetr_0.25/camera_clusters.csv
+!data/variants/rfdetr_0.25/city_hourly.csv
+!data/variants/rfdetr_0.25/cluster_scores.csv
+!data/variants/rfdetr_0.25/feature_importance.csv
+!data/variants/rfdetr_0.25/model_predictions.csv
+!data/variants/rfdetr_0.25/model_results.csv
+!data/variants/rfdetr_0.25/pm25_lag_correlation.csv
+!data/variants/rfdetr_0.25/rain_effect_by_camera.csv
+!data/variants/rfdetr_0.25/traffic_clean.csv
+# RF-DETR's boxes, per camera (Camera explorer)
+!data/detector_comparison/
+data/detector_comparison/*
+!data/detector_comparison/boxes_by_camera/
+data/detector_comparison/boxes_by_camera/*
+!data/detector_comparison/boxes_by_camera/rfdetr/

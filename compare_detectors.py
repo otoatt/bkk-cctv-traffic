@@ -258,6 +258,45 @@ def run_rfdetr_all():
 ALL_COUNTS_PARQUET = os.path.join(OUT_DIR, "rfdetr_all_counts.parquet")
 SUMMARY_THRESHOLDS = [round(0.10 + 0.05 * i, 2) for i in range(17)]   # 0.10, 0.15, ... 0.90 (the dashboard slider)
 VEHICLE_CLASSES = ["car", "motorcycle", "bus", "truck", "bicycle"]
+DOUBLE_OVERLAP = 0.8     # two vehicle boxes that overlap this much (shared area / total area) are the same vehicle
+
+
+def is_double(boxes):
+    """
+    RF-DETR sometimes puts two boxes on one vehicle, e.g. "car" 0.87 and "truck" 0.32. Marks the less sure one.
+    The box that stays always has the higher score, so this gives the same answer at every confidence threshold.
+    """
+    double = np.zeros(len(boxes), dtype=bool)
+    vehicle_rows = np.flatnonzero(boxes["class_name"].isin(VEHICLE_CLASSES))
+    vehicles = boxes.iloc[vehicle_rows]
+    pictures = pd.factorize(vehicles["file_name"])[0]
+    order = np.lexsort((-vehicles["score"].values, pictures))     # picture by picture, the surest box first
+    corners = vehicles[["x0", "y0", "x1", "y1"]].values[order]
+    starts = np.flatnonzero(np.diff(pictures[order], prepend=-1))
+    for start, end in zip(starts, np.append(starts[1:], len(order))):
+        x0, y0, x1, y1 = corners[start:end].T
+        area = (x1 - x0) * (y1 - y0)
+        shared = (np.clip(np.minimum.outer(x1, x1) - np.maximum.outer(x0, x0), 0, None)
+                  * np.clip(np.minimum.outer(y1, y1) - np.maximum.outer(y0, y0), 0, None))
+        same = shared >= DOUBLE_OVERLAP * (np.add.outer(area, area) - shared)
+        keep = np.ones(end - start, dtype=bool)
+        for i in range(1, end - start):
+            keep[i] = not (same[i, :i] & keep[:i]).any()
+        double[vehicle_rows[order[start:end]]] = ~keep
+    return double
+
+
+def read_rfdetr_boxes(**options):
+    """rfdetr_all_boxes.csv in chunks of whole pictures, without the double boxes."""
+    rest = None
+    for chunk in pd.read_csv(ALL_BOXES_CSV, chunksize=2_000_000, **options):
+        if rest is not None:
+            chunk = pd.concat([rest, chunk], ignore_index=True)
+        unfinished = chunk["file_name"] == chunk["file_name"].iloc[-1]     # this picture can go on in the next chunk
+        rest, chunk = chunk[unfinished], chunk[~unfinished]
+        yield chunk[~is_double(chunk)]
+    if rest is not None:
+        yield rest[~is_double(rest)]
 
 
 def partial_counts(boxes):
@@ -307,11 +346,11 @@ def summarise_all():
     """
     rfdetr_all_boxes.csv keeps every box down to 0.10 confidence (~1.5 GB), too big for the dashboard.
     This counts objects per picture at every slider threshold and saves a small Parquet file.
+    Vehicles with two boxes are counted once (is_double).
     """
     done = pd.read_csv(ALL_DONE_CSV).drop_duplicates("file_name").set_index("file_name")[["width", "height"]]
     parts = []
-    reader = pd.read_csv(ALL_BOXES_CSV, chunksize=2_000_000, dtype={"class_name": "category", "score": "float32"})
-    for chunk_number, chunk in enumerate(reader, start=1):
+    for chunk_number, chunk in enumerate(read_rfdetr_boxes(dtype={"score": "float32"}), start=1):
         parts.extend(partial_counts(chunk))
         print(f"  summarised {chunk_number * 2_000_000:,} box rows", flush=True)
     finish_counts(parts, done, ALL_COUNTS_PARQUET)
@@ -423,8 +462,7 @@ def build_box_index():
         write(pd.read_parquet(YOLO_ALL_BOXES_PARQUET), "yolo", 0)
         print("YOLOv8s boxes saved by camera", flush=True)
     if os.path.exists(ALL_BOXES_CSV):
-        reader = pd.read_csv(ALL_BOXES_CSV, chunksize=2_000_000)
-        for part_number, chunk in enumerate(reader):
+        for part_number, chunk in enumerate(read_rfdetr_boxes()):
             write(chunk, "rfdetr", part_number)
             print(f"  RF-DETR boxes: {(part_number + 1) * 2_000_000:,} rows saved by camera", flush=True)
     print("Saved", BOXES_BY_CAMERA_DIR)

@@ -32,13 +32,12 @@ OSM_CACHE_DIR = os.path.join(config.DATA_DIR, "osm_cache")
 OUTPUT_CSV = os.path.join(config.DATA_DIR, "camera_location_type.csv")
 
 INTERSECTION_WORDS_TH = ["แยก", "จุดตัด", "วงเวียน"]
-INTERSECTION_WORDS_EN = ["intersection", "junction", "juncion"]   # "Juncion" is a typo in the BMA list
+INTERSECTION_WORDS_EN = ["intersection", "junction", "juncion"]   # "Juncion" is a typo in the camera list
 
 # camera_id -> (location type, why)
 MANUAL_DECISIONS = {
     "938": ("Intersection", "name lists two crossing roads: Ramkhamhaeng x Rama 9"),
     "915": ("Intersection", "Wongwian Yai roundabout"),
-    "68": ("Intersection", "located at Worachak intersection (camera_locations.py); Luang and Worachak roads meet here"),
 }
 
 MAIN_ROADS = {"motorway", "trunk", "primary", "secondary", "tertiary"}

@@ -7,6 +7,7 @@ If data/ has not been filled yet, it falls back to data_demo/ (fake data from
 make_demo_data.py) and shows a warning at the top.
 """
 
+import importlib
 import os
 import json
 
@@ -15,16 +16,29 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-from sklearn.cluster import KMeans
+from plotly.subplots import make_subplots
 
+import answer_tab
 import config
+import look
+import pattern_tab
+import summary_tab
 
-st.set_page_config(page_title="Bangkok CCTV Traffic", layout="wide")
+# A running dashboard keeps these files in memory, so read them again on every refresh
+importlib.reload(config)
+importlib.reload(look)
+importlib.reload(pattern_tab)
+importlib.reload(answer_tab)
+importlib.reload(summary_tab)
+
+st.set_page_config(page_title="Bangkok CCTV Traffic", layout="wide", initial_sidebar_state="collapsed")
+if config.NEW_LOOK:
+    look.apply()
 
 # ------------------------------------------------------------------
 # Which data folder to use
 # ------------------------------------------------------------------
-if os.path.exists(os.path.join(config.REAL_DATA_DIR, "analysis_hourly.csv")):
+if os.path.exists(os.path.join(config.REAL_DATA_DIR, "camera_grid.csv")):      # made by Step 2
     DATA_DIR = config.REAL_DATA_DIR
     IS_DEMO = False
 else:
@@ -33,18 +47,20 @@ else:
 
 VEHICLE_TYPES = ["car", "motorcycle", "bus", "truck", "bicycle"]
 METRIC_LABELS = {
-    "vehicles": "Vehicles per image",
-    "occupancy": "Road occupancy (share of image covered by vehicles)",
-    "car": "Cars per image",
-    "motorcycle": "Motorcycles per image",
-    "bus": "Buses per image",
-    "truck": "Trucks per image",
-    "person": "People per image",
-    "motorcycle_share": "Motorcycle share of vehicles",
+    "vehicles": "Vehicles in one picture",
+    "occupancy": "Share of the picture covered by vehicles",
+    "car": "Cars in one picture",
+    "motorcycle": "Motorcycles in one picture",
+    "bus": "Buses in one picture",
+    "truck": "Trucks in one picture",
+    "person": "People in one picture",
+    "motorcycle_share": "Motorcycles, as a share of vehicles",
 }
-RAIN_COLOURS = {"dry": "#bdbdbd", "light": "#9ecae1", "moderate": "#4292c6", "heavy": "#08306b"}
+RAIN_NAMES = {"dry": "No rain", "light": "Light rain", "moderate": "Moderate rain", "heavy": "Heavy rain"}
+# Blue = normal roads, orange = intersections, teal = all cameras, grey = Google or the usual level
+ORANGE, BLUE, TEAL, PURPLE, GREY = "#f47230", "#257de0", "#12a594", "#8e6bd1", "#8c8c8c"
 WEEKDAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-BANGKOK_MAP_CENTER = {"lat": 13.77, "lon": 100.56}
+BANGKOK_MAP_CENTER = {"lat": 13.762, "lon": 100.53}
 
 
 def path(file_name, folder=None):
@@ -54,11 +70,15 @@ def path(file_name, folder=None):
 # ------------------------------------------------------------------
 # Load data (cached so the app stays fast)
 # ------------------------------------------------------------------
-@st.cache_data
 def load_csv(file_name, date_columns=None, folder=None):
     file_path = path(file_name, folder)
     if not os.path.exists(file_path):
         return None
+    return read_csv_file(file_path, date_columns, os.path.getmtime(file_path))      # read again when the file changes
+
+
+@st.cache_data
+def read_csv_file(file_path, date_columns, changed):
     try:
         table = pd.read_csv(file_path, dtype={"camera_id": str})
     except pd.errors.EmptyDataError:
@@ -70,7 +90,6 @@ def load_csv(file_name, date_columns=None, folder=None):
     return table
 
 
-@st.cache_data
 def load_summary(folder=None):
     file_path = path("analysis_summary.json", folder)
     if not os.path.exists(file_path):
@@ -80,44 +99,35 @@ def load_summary(folder=None):
 
 
 # ------------------------------------------------------------------
-# Detector and confidence threshold. Chosen first, because they decide which files are loaded:
-# YOLOv8s at 0.25 is data/ itself (Steps 1-3); every other choice has its own Step 3 run in
-# data/variants/<yolo|rfdetr>_<threshold>/ (make_detector_variants.py).
+# RF-DETR's confidence threshold. Chosen first, because it decides which files are loaded:
+# every threshold has its own Step 3 run in data/variants/rfdetr_<threshold>/ (make_detector_variants.py).
 # ------------------------------------------------------------------
 COMPARE_DIR = os.path.join(DATA_DIR, "detector_comparison")
 VARIANTS_DIR = os.path.join(DATA_DIR, "variants")
-DETECTOR_COUNT_FILES = {"YOLOv8s": "yolo_all_counts.parquet", "RF-DETR 2XLarge": "rfdetr_all_counts.parquet"}
-DETECTOR_KEYS = {"YOLOv8s": "yolo", "RF-DETR 2XLarge": "rfdetr"}
+COUNTS_FILE = os.path.join(COMPARE_DIR, "rfdetr_all_counts.parquet")
+detector = "RF-DETR 2XLarge"
 
-
-def count_file_stamp(detector_name):
-    path_ = os.path.join(COMPARE_DIR, DETECTOR_COUNT_FILES[detector_name])
-    return os.path.getmtime(path_) if os.path.exists(path_) else None
-
-
-st.sidebar.header("Filters")
-detector = "YOLOv8s"
-detector_threshold = 0.25
-available_detectors = [name for name in DETECTOR_COUNT_FILES if count_file_stamp(name) is not None]
-if len(available_detectors) > 0:
-    detector = st.sidebar.radio("Detector", list(DETECTOR_COUNT_FILES),
-                                help="Which object detector's vehicle counts the dashboard uses.")
-    detector_threshold = st.sidebar.slider(
-        "Confidence threshold", 0.10, 0.90, 0.25, 0.05,
-        help="Only objects the detector is at least this sure about are counted. 0.25 is what Step 1 used.")
-is_original_counts = detector == "YOLOv8s" and abs(detector_threshold - 0.25) < 1e-9
-variant_folder = None
-if not is_original_counts:
-    candidate = os.path.join(VARIANTS_DIR, f"{DETECTOR_KEYS[detector]}_{detector_threshold:.2f}")
-    if os.path.exists(os.path.join(candidate, "analysis_hourly.csv")) and \
-            os.path.exists(os.path.join(candidate, "analysis_summary.json")):
-        variant_folder = candidate
+if config.NEW_LOOK:
+    chips_area, filters_area = st.columns([5, 1], vertical_alignment="center")
+    filters = filters_area.popover("Filters", icon=":material/tune:", width="stretch")
+else:
+    filters = st.sidebar
+    filters.header("Filters")
+filters.caption("These change the Traffic, Weather & air and Roads & places tabs.")
+detector_threshold = config.CONFIDENCE
+if config.SHOW_CONFIDENCE_SLIDER:
+    detector_threshold = filters.slider(
+        "Confidence threshold", 0.10, 0.90, config.CONFIDENCE, 0.05,
+        help="Only objects RF-DETR is at least this sure about are counted.")
+variant_folder = os.path.join(VARIANTS_DIR, f"rfdetr_{detector_threshold:.2f}")
+if not all(os.path.exists(os.path.join(variant_folder, name)) for name in ["analysis_hourly.csv", "analysis_summary.json"]):
+    variant_folder = None
 ANALYSIS_DIR = variant_folder   # None = data/
+pattern_folder = os.path.join(DATA_DIR, f"pattern_{config.CONFIDENCE:.2f}")      # made by analyse_by_type.py
 
 # Step 3's tables (and the per-picture table) come from the chosen variant; the rest from data/
 hourly_all = load_csv("analysis_hourly.csv", ["timestamp_hour"], ANALYSIS_DIR)
 images_all = load_csv("traffic_clean.csv", ["timestamp", "timestamp_hour"], ANALYSIS_DIR)
-inventory = load_csv("image_inventory.csv", ["timestamp"])
 cameras = load_csv("camera_grid.csv")
 if cameras is None:
     cameras = load_csv("cameras.csv")
@@ -130,7 +140,6 @@ anomalies_all = load_csv("anomalies.csv", ["timestamp_hour"], ANALYSIS_DIR)
 lag_table = load_csv("pm25_lag_correlation.csv", folder=ANALYSIS_DIR)
 city_hourly = load_csv("city_hourly.csv", ["timestamp_hour"], ANALYSIS_DIR)
 rain_by_camera = load_csv("rain_effect_by_camera.csv", folder=ANALYSIS_DIR)
-holidays = load_csv("holidays.csv")
 osm = load_csv("osm_features.csv")
 camera_signals = load_csv("camera_signals.csv")      # Step 2.6: nearest mapped traffic light per camera
 traffic_signals = load_csv("traffic_signals.csv")    # Step 2.6: OpenStreetMap traffic lights
@@ -138,7 +147,7 @@ summary = load_summary(ANALYSIS_DIR)
 
 # ------------------------------------------------------------------
 # Fallback when Step 3 has not been run for a choice yet: swap only the counts
-# (compare_detectors.py --all-yolo and --all make the count files)
+# (compare_detectors.py --all makes the count file)
 # ------------------------------------------------------------------
 PER_IMAGE_COUNT_COLUMNS = ["person", "bicycle", "car", "motorcycle", "bus", "truck", "traffic_light",
                            "vehicles", "occupancy", "mean_confidence"]
@@ -147,19 +156,19 @@ HOURLY_COUNT_COLUMNS = ["vehicles", "car", "motorcycle", "bus", "truck", "bicycl
 
 
 @st.cache_data(show_spinner=False)
-def per_picture_counts(detector_name, threshold, file_stamp):
+def per_picture_counts(threshold, file_stamp):
     """One row per picture: object counts, occupancy and mean vehicle confidence at this threshold."""
-    table = pd.read_parquet(os.path.join(COMPARE_DIR, DETECTOR_COUNT_FILES[detector_name]))
+    table = pd.read_parquet(COUNTS_FILE)
     table = table[np.isclose(table["threshold"], round(threshold, 2))].drop(columns="threshold")
     table["file_name"] = table["file_name"].astype(str)
     return table.reset_index(drop=True)
 
 
-@st.cache_data(show_spinner="Switching detector...")
-def counts_for_dashboard(detector_name, threshold, file_stamp):
+@st.cache_data(show_spinner="Changing the confidence threshold...")
+def counts_for_dashboard(threshold, file_stamp):
     """Replacement count columns for traffic_clean (per picture) and analysis_hourly (per camera-hour)."""
     base = load_csv("traffic_clean.csv", ["timestamp", "timestamp_hour"])[["file_name", "camera_id", "timestamp_hour"]]
-    per_image = base.merge(per_picture_counts(detector_name, threshold, file_stamp), on="file_name", how="left")
+    per_image = base.merge(per_picture_counts(threshold, file_stamp), on="file_name", how="left")
     whole_counts = [c for c in PER_IMAGE_COUNT_COLUMNS if c not in ("occupancy", "mean_confidence")]
     per_image[whole_counts] = per_image[whole_counts].fillna(0)
     per_image["occupancy"] = per_image["occupancy"].fillna(0)
@@ -194,18 +203,15 @@ if location_types is not None:
     hourly_all["location_type"] = hourly_all["camera_id"].map(location_by_camera).fillna("Unknown")
 
 # ------------------------------------------------------------------
-# Sidebar filters
+# Filters
 # ------------------------------------------------------------------
-# Counts for the chosen detector and threshold
-counts_source = "YOLOv8s, confidence ≥ 0.25 (Step 1)"
+# RF-DETR counts at the chosen threshold
 step3_follows_choice = True
-if variant_folder is not None:
-    counts_source = f"{detector}, confidence ≥ {detector_threshold:.2f}"
-elif not is_original_counts and images_all is not None:
-    # Step 3 has not been re-run for this choice yet: swap the counts here (Step 3 results stay YOLOv8s 0.25)
-    if detector in available_detectors:
+if variant_folder is None and not IS_DEMO:
+    if os.path.exists(COUNTS_FILE) and images_all is not None:
+        # Step 3 has not been re-run for this threshold yet: swap the counts here
         step3_follows_choice = False
-        image_counts, hour_counts = counts_for_dashboard(detector, detector_threshold, count_file_stamp(detector))
+        image_counts, hour_counts = counts_for_dashboard(detector_threshold, os.path.getmtime(COUNTS_FILE))
         images_all = images_all.drop(
             columns=[c for c in PER_IMAGE_COUNT_COLUMNS + ["motorcycle_share"] if c in images_all.columns]
         ).merge(image_counts, on="file_name", how="left")
@@ -217,17 +223,14 @@ elif not is_original_counts and images_all is not None:
             normal = hourly_all.groupby(["camera_id", "hour", "is_weekend"])[column].transform("median")
             hourly_all[f"{column}_normal"] = normal
             hourly_all[f"{column}_relative"] = np.where(normal > 0, hourly_all[column] / normal, np.nan)
-        counts_source = f"{detector}, confidence ≥ {detector_threshold:.2f}"
     else:
-        st.sidebar.warning(f"{detector} has not been run on every picture yet; showing Step 1's YOLOv8s counts.")
-        detector, detector_threshold = "YOLOv8s", 0.25
-if len(available_detectors) > 0:
-    st.sidebar.caption(f"Counting with: **{counts_source}**")
-    st.sidebar.divider()
+        st.error("RF-DETR results not found. Run `python compare_detectors.py --all` and then `python make_detector_variants.py`.")
+        st.stop()
+filters.divider()
 
 min_date = hourly_all["timestamp_hour"].min().date()
 max_date = hourly_all["timestamp_hour"].max().date()
-date_range = st.sidebar.date_input("Date range", value=(min_date, max_date),
+date_range = filters.date_input("Date range", value=(min_date, max_date),
                                    min_value=min_date, max_value=max_date)
 if isinstance(date_range, tuple) and len(date_range) == 2:
     start_date, end_date = date_range
@@ -235,28 +238,29 @@ else:
     start_date, end_date = min_date, max_date
 
 day_types = sorted(hourly_all["day_type"].dropna().unique())
-selected_day_types = st.sidebar.multiselect("Day type", day_types, default=day_types)
+selected_day_types = filters.multiselect("Day type", day_types, default=day_types)
 
 cluster_options = []
 if "cluster_name" in hourly_all.columns:
     cluster_options = sorted(hourly_all["cluster_name"].dropna().unique())
-selected_clusters = st.sidebar.multiselect("Camera group (from clustering)", cluster_options, default=cluster_options)
+selected_clusters = cluster_options
+if "Camera groups" not in config.HIDDEN_TABS:
+    selected_clusters = filters.multiselect("Camera group (from clustering)", cluster_options, default=cluster_options)
 
 location_options = []
 if "location_type" in hourly_all.columns:
     location_options = sorted(hourly_all["location_type"].dropna().unique())
-selected_locations = st.sidebar.multiselect("Location type", location_options, default=location_options)
+selected_locations = filters.multiselect("Location type", location_options, default=location_options)
 
 all_camera_ids = sorted(hourly_all["camera_id"].unique())
-selected_cameras = st.sidebar.multiselect(
+selected_cameras = filters.multiselect(
     "Cameras (empty = all)", all_camera_ids,
     format_func=lambda camera_id: f"{camera_id} - {camera_names.get(camera_id, '')}",
 )
 
-main_metric = st.sidebar.selectbox("Main measure", list(METRIC_LABELS.keys()),
+main_metric = filters.selectbox("What to show", list(METRIC_LABELS.keys()),
                                    format_func=lambda key: METRIC_LABELS[key])
 
-st.sidebar.caption(f"Data folder: `{os.path.basename(DATA_DIR)}`")
 
 
 def apply_filters(table, time_column="timestamp_hour"):
@@ -276,18 +280,14 @@ def apply_filters(table, time_column="timestamp_hour"):
 
 hourly = apply_filters(hourly_all)
 
-# Add day type and cluster to the per-image table so the same filters work
-images = None
-if images_all is not None:
-    day_type_by_date = hourly_all.drop_duplicates("date").set_index("date")["day_type"]
-    images = images_all.copy()
-    images["day_type"] = images["date"].map(day_type_by_date)
-    if "cluster_name" in hourly_all.columns:
-        cluster_by_camera = hourly_all.drop_duplicates("camera_id").set_index("camera_id")["cluster_name"]
-        images["cluster_name"] = images["camera_id"].map(cluster_by_camera)
-    if len(location_by_camera) > 0:
-        images["location_type"] = images["camera_id"].map(location_by_camera).fillna("Unknown")
-    images = apply_filters(images, time_column="timestamp")
+if config.NEW_LOOK:
+    with chips_area:
+        look.chips({
+            "Dates": f"{start_date:%d %b} – {end_date:%d %b}",
+            "Days": "All" if len(selected_day_types) == len(day_types) else ", ".join(selected_day_types) or "None",
+            "Roads": "All" if len(selected_locations) == len(location_options) else ", ".join(selected_locations) or "None",
+            "Cameras": f"{len(selected_cameras)} chosen" if selected_cameras else "All",
+        })
 
 if len(hourly) == 0:
     st.warning("No data matches the filters.")
@@ -297,9 +297,9 @@ if len(hourly) == 0:
 def scatter_map(table, **kwargs):
     """px.scatter_map is new in plotly 5.24; older versions use scatter_mapbox."""
     if hasattr(px, "scatter_map"):
-        figure = px.scatter_map(table, map_style="carto-positron", center=BANGKOK_MAP_CENTER, zoom=10, **kwargs)
+        figure = px.scatter_map(table, map_style="carto-positron", center=BANGKOK_MAP_CENTER, zoom=10.8, **kwargs)
     else:
-        figure = px.scatter_mapbox(table, mapbox_style="carto-positron", center=BANGKOK_MAP_CENTER, zoom=10, **kwargs)
+        figure = px.scatter_mapbox(table, mapbox_style="carto-positron", center=BANGKOK_MAP_CENTER, zoom=10.8, **kwargs)
     figure.update_layout(margin={"l": 0, "r": 0, "t": 30, "b": 0}, height=560)
     return figure
 
@@ -326,9 +326,10 @@ def camera_summary(table):
 # ------------------------------------------------------------------
 # Page header
 # ------------------------------------------------------------------
-st.title("Bangkok CCTV Traffic Analysis")
-st.caption(f"2190513 Data Science (ICE) project · 100 BMA traffic cameras · {detector} object detection "
-           f"(confidence ≥ {detector_threshold:.2f}) + weather, air quality, holidays and OpenStreetMap")
+st.html("<style>[data-testid=stSkillsNudge] {display: none}</style>")      # hide a Streamlit pop-up that covers the title
+st.title(pattern_tab.TOPIC)
+st.caption(f"2190513 Data Science (ICE) · 100 BMA traffic cameras · 25–31 August 2026 · "
+           f"vehicles found by {detector} (confidence {detector_threshold:.2f} or more)")
 
 if IS_DEMO:
     st.warning(
@@ -337,434 +338,635 @@ if IS_DEMO:
         icon="⚠️",
     )
 
-if not (detector == "YOLOv8s" and abs(detector_threshold - 0.25) < 1e-9):
-    if step3_follows_choice:
-        st.info(
-            f"Counting with **{detector}, confidence ≥ {detector_threshold:.2f}**. Every tab follows this choice, "
-            "including the Step 3 analysis (key insights, rain effect, PM2.5 lag, Camera groups, Prediction and "
-            "Anomalies), which was re-run on these counts."
-        )
+if not step3_follows_choice:
+    st.info(
+        f"Step 3 has not been re-run for RF-DETR at confidence {detector_threshold:.2f} yet "
+        "(`python make_detector_variants.py`), so some results do not follow it."
+    )
+
+
+# ------------------------------------------------------------------
+# Helpers used by several tabs
+# ------------------------------------------------------------------
+def in_short(text):
+    """The main message of a tab, in one box at the top."""
+    st.info(f"**In short:** {text}", icon=":material/lightbulb:")
+
+
+def more_or_fewer(change):
+    return f"{abs(change):.0%} {'more' if change > 0 else 'fewer'}"
+
+
+def hour_axis(figure):
+    figure.update_xaxes(tickvals=list(range(6, 22, 3)), ticktext=[f"{hour:02d}:00" for hour in range(6, 22, 3)], title="")
+
+
+def simple_layout(figure, height=380):
+    figure.update_layout(height=height, legend={"orientation": "h", "y": 1.12, "x": 0, "title": ""},
+                         margin={"l": 10, "r": 10, "t": 50, "b": 10})
+
+
+@st.cache_data(show_spinner=False)
+def crowded_spells_per_camera(images_table):
+    """
+    Per camera: all crowded times, and the ones that last 30+ minutes.
+    A picture is 'crowded' when its occupancy is in that camera's top 10%. Pictures are 10 minutes apart, so
+    3+ crowded pictures in a row are a jam, and a single one is more likely a red-light queue.
+    """
+    table = images_table.sort_values(["camera_id", "timestamp"]).reset_index(drop=True)
+    top_10_percent = table.groupby("camera_id")["occupancy"].transform(lambda s: s.quantile(0.9))
+    crowded = table["occupancy"] >= top_10_percent
+    gap_minutes = table.groupby("camera_id")["timestamp"].diff().dt.total_seconds() / 60
+    new_spell = (crowded != crowded.groupby(table["camera_id"]).shift()) | (gap_minutes > 15) | gap_minutes.isna()
+    spell_id = new_spell.cumsum()
+    spells = table[crowded].assign(spell_id=spell_id[crowded]).groupby("spell_id").agg(
+        camera_id=("camera_id", "first"), snapshots=("timestamp", "size"))
+    per_camera = spells.groupby("camera_id")["snapshots"].agg(spells="size", long=lambda v: int((v >= 3).sum()))
+    per_camera["long_share"] = per_camera["long"] / per_camera["spells"]
+    return per_camera.reset_index()
+
+
+def spells_with_places():
+    table = crowded_spells_per_camera(images_all[["camera_id", "timestamp", "occupancy"]])
+    table["location_type"] = table["camera_id"].map(location_by_camera).fillna("Unknown")
+    if camera_signals is not None:
+        table = table.merge(camera_signals, on="camera_id", how="left")
+    return table
+
+
+def stacked_lines(table, panels):
+    """Line charts above each other, so every line keeps its own real numbers. One row of the table = one hour."""
+    table = table.asfreq("h")       # hours without pictures become gaps in the line
+    figure = make_subplots(rows=len(panels), cols=1, shared_xaxes=True, vertical_spacing=0.2,
+                           subplot_titles=[f"<b>{title}</b>" for _, title, _ in panels])
+    for row, (column, _, colour) in enumerate(panels, start=1):
+        figure.add_trace(go.Scatter(x=table.index, y=table[column], mode="lines", line={"color": colour, "width": 2},
+                                    hovertemplate="%{x|%a %d %b, %H:%M}<br><b>%{y:.1f}</b><extra></extra>"), row=row, col=1)
+    figure.update_yaxes(rangemode="tozero", nticks=5)
+    noons = pd.date_range(table.index.min().normalize(), table.index.max().normalize()) + pd.Timedelta(hours=12)
+    figure.update_xaxes(tickvals=noons, ticktext=[f"{noon:%a %d}" for noon in noons], showgrid=False, showticklabels=True)
+    figure.update_annotations(x=0, xanchor="left", font_size=14)
+    figure.update_layout(height=200 * len(panels) + 40, showlegend=False, margin={"l": 10, "r": 10, "t": 30, "b": 10})
+    return figure
+
+
+# ==================================================================
+# 1. Summary (summary_tab.py) and External data (answer_tab.py)
+# ==================================================================
+COVERED_CAMERA, COVERED_TIMES = "239", ["2026-08-31 15:16", "2026-08-31 07:11"]      # same number of vehicles, clear and busy
+
+
+def covered_examples():
+    """The example pictures in the Summary: (picture with the covered part in orange, time, share covered, vehicles)."""
+    boxes = camera_boxes(COVERED_CAMERA)
+    if images_all is None or boxes is None:
+        return []
+    examples = []
+    of_camera = images_all[images_all["camera_id"] == COVERED_CAMERA]
+    for time in COVERED_TIMES:
+        rows = of_camera[of_camera["timestamp"].dt.floor("min") == pd.Timestamp(time)]
+        image_file = find_image_file(rows.iloc[0]) if len(rows) > 0 else None
+        if image_file is None:
+            return []
+        row = rows.iloc[0]
+        these_boxes = boxes[(boxes["file_name"] == row["file_name"]) & (boxes["score"] >= round(detector_threshold, 2))]
+        examples.append((draw_saved_boxes(image_file, these_boxes, outlines=False, shade=True), row["timestamp"],
+                         row["occupancy"], int(row["vehicles"])))
+    return examples
+
+
+def summary_facts():
+    facts = {}
+    rain_summary = summary.get("rain_summary") or {}
+    if "vehicles_relative" in rain_summary:
+        facts["rain"] = rain_summary["vehicles_relative"]["change_percent"]
+    if lag_table is not None:
+        facts["pm25"] = lag_table["correlation_without_daily_cycle"].max()
+        if city_hourly is not None:
+            by_day = city_hourly.dropna(subset=["occupancy", "pm25"]).assign(full=lambda table: table["occupancy"] * 100)
+            facts["pm25_days"] = by_day.groupby(by_day["timestamp_hour"].dt.normalize())[["full", "pm25"]].mean()
+            facts["pm25_days"].index = facts["pm25_days"].index.strftime("%a %d")
+    if importance is not None:
+        families = importance.groupby("family")["importance"].sum()
+        facts |= {"weather_share": families["Weather"], "place": families["Place"], "history": families["Camera history"],
+                  "time": families["Time"]}
+    if images_all is not None:
+        facts["pictures"] = len(images_all)
+        facts["pictures_by_day"] = images_all.groupby(images_all["timestamp"].dt.date).size().tolist()
+    return facts
+
+
+def show_answer():
+    facts = summary_facts() | {"covered_examples": covered_examples()}
+    if config.SHORT_SUMMARY:
+        summary_tab.show(pattern_folder, facts, tab_names)
     else:
-        st.info(
-            f"Counting with **{detector}, confidence ≥ {detector_threshold:.2f}**. Every chart built from the counts "
-            "follows this choice. Step 3 has not been re-run for this choice yet (`python make_detector_variants.py`), "
-            "so the key-insight text, rain effect, PM2.5 lag, Camera groups, Prediction and Anomalies are still "
-            "from YOLOv8s at 0.25."
-        )
+        answer_tab.show(pattern_folder, config.CONFIDENCE, facts, tab_names)
 
-tabs = st.tabs([
-    "Overview", "Data quality", "Time patterns", "Map", "Vehicle mix",
-    "Weather & air", "Places", "Camera groups", "Prediction", "Anomalies", "Camera explorer",
-    "Intersections vs roads", "YOLO vs RF-DETR",
-])
 
-# ==================================================================
-# 1. Overview
-# ==================================================================
-with tabs[0]:
-    column_1, column_2, column_3, column_4, column_5 = st.columns(5)
-    if inventory is not None:
-        column_1.metric("Raw images", f"{len(inventory):,}")
-        column_2.metric("Usable after cleaning", f"{inventory['is_usable'].mean():.1%}")
-    column_3.metric("Cameras", hourly["camera_id"].nunique())
-    if images is not None:
-        column_4.metric("Vehicles detected", f"{int(images['vehicles'].sum()):,}")
-    column_5.metric("Camera-hours analysed", f"{len(hourly):,}")
-
-    left, right = st.columns([3, 2])
-    with left:
-        st.subheader("Key insights")
-        for line in summary.get("insights", []):
-            st.markdown(f"- {line}")
-
-    with right:
-        st.subheader("How the pieces connect")
-        st.graphviz_chart("""
-        digraph {
-            rankdir=TB; node [shape=box, style="rounded,filled", fillcolor="#eef3fb", fontname="Helvetica", fontsize=10];
-            raw [label="GIVEN: 61k CCTV images\\n(100 BMA cameras, 25-31 Aug)", fillcolor="#fde8d8"];
-            de [label="1. Data engineering\\ncleaning flags · timestamps · camera locations\\nYOLOv8s + RF-DETR 2XLarge detection\\nintersection / normal road"];
-            ws [label="EXTERNAL: web scraping / APIs\\nOpen-Meteo weather + air quality\\nOpenStreetMap places, roads, traffic lights\\nBMA camera list · Nominatim", fillcolor="#fde8d8"];
-            ds [label="2. Data science\\nhourly table · rain effect · PM2.5 lag · jams\\nKMeans · Random Forest · anomalies\\ndetector comparison"];
-            viz [label="3. Streamlit dashboard\\n(detector + threshold filter)", fillcolor="#e3f4e6"];
-            ins [label="4. Insights", fillcolor="#e3f4e6"];
-            raw -> de -> ds; ws -> de; ws -> ds; ds -> viz -> ins;
-        }
-        """)
-
+def show_external_data():
+    answer_tab.show_external(pattern_folder, summary_facts(), tab_names, numbers=False)
     st.subheader("Data sources")
-    st.caption("**Given** = provided by the course. **External** = collected by our own scripts (the required "
-               "web-scraping task: 6 working sources). **Produced by us** = made from the given and external data. "
-               "**Tool** = pretrained models we used.")
-    signal_status = "✅"
-    if camera_signals is not None and traffic_signals is not None:
-        signal_status = (f"✅ {len(traffic_signals)} lights; incomplete map "
-                         f"({int(camera_signals['has_signal_nearby'].sum())} of 100 cameras have one within 100 m)")
-    sources = pd.DataFrame([
-        {"Data": "BMA traffic CCTV images", "Type": "Given",
-         "Method": "Course Google Drive (scraped from BMA Traffic by the course)",
-         "Status": f"✅ {len(inventory):,} pictures, 100 cameras, 25-31 Aug 2026" if inventory is not None else "✅",
-         "Used for": "Everything: vehicle and people counts, road occupancy, image quality"},
-        {"Data": "Open-Meteo Weather API", "Type": "External", "Method": "REST API",
-         "Status": "✅ hourly, 11 weather grid cells",
-         "Used for": "Rain effect, day/night from sunrise and sunset, prediction features"},
-        {"Data": "Open-Meteo Air Quality API", "Type": "External", "Method": "REST API",
-         "Status": "✅ hourly, modelled (Copernicus CAMS)", "Used for": "Traffic vs PM2.5 lag"},
-        {"Data": "OpenStreetMap Overpass API: places, roads, train stations", "Type": "External",
-         "Method": "REST API (Overpass QL)", "Status": "✅ 100 cameras",
-         "Used for": "Places tab, prediction features"},
-        {"Data": "OpenStreetMap Overpass API: traffic lights", "Type": "External", "Method": "REST API (Overpass QL)",
-         "Status": signal_status, "Used for": "Traffic lights: queues or jams (Intersections tab)"},
-        {"Data": "BMA Traffic camera list (bmatraffic.com)", "Type": "External",
-         "Method": "Web scraping (camera list in the map page's JavaScript)", "Status": "✅ 477 cameras",
-         "Used for": "Camera coordinates and English names"},
-        {"Data": "OpenStreetMap Nominatim", "Type": "External", "Method": "Geocoding API",
-         "Status": "✅ cameras missing from the BMA list", "Used for": "Camera coordinates"},
-        {"Data": "Air4Thai (Pollution Control Dept.)", "Type": "External", "Method": "REST API",
-         "Status": "⚠️ station list only (89 stations); the hourly PM2.5 history returned no data",
-         "Used for": "Not used (modelled PM2.5 used instead)"},
-        {"Data": "timeanddate.com holidays", "Type": "External", "Method": "HTML scraping (BeautifulSoup)",
-         "Status": "⚠️ page no longer has the holiday table; Python `holidays` package used instead",
-         "Used for": "Holiday flag (no public holiday in 25-31 Aug)"},
-        {"Data": "Vehicle and people counts per picture", "Type": "Produced by us",
-         "Method": "YOLOv8s and RF-DETR 2XLarge on the given pictures", "Status": "✅ 60,232 usable pictures",
-         "Used for": "All traffic charts (sidebar chooses the detector)"},
-        {"Data": "Cleaning flags and image quality", "Type": "Produced by us", "Method": "Step 1",
-         "Status": "✅ blank / frozen / placeholder / dark", "Used for": "Data quality tab"},
-        {"Data": "Intersection / normal road labels", "Type": "Produced by us",
-         "Method": "Camera names, checked against OpenStreetMap", "Status": "✅ 51 / 49 cameras",
-         "Used for": "Intersections tab, sidebar filter"},
-        {"Data": "Hourly table, clusters, models, anomalies, insights", "Type": "Produced by us", "Method": "Step 3",
-         "Status": "✅", "Used for": "Most tabs"},
-        {"Data": "YOLOv8s (Ultralytics, COCO)", "Type": "Tool", "Method": "Pretrained object detector",
-         "Status": "✅", "Used for": "Counting objects"},
-        {"Data": "RF-DETR 2XLarge (Roboflow)", "Type": "Tool",
-         "Method": "Pretrained object detector (Platform Model License)", "Status": "✅",
-         "Used for": "Counting objects, detector comparison"},
-    ])
-    st.dataframe(sources, hide_index=True, width="stretch")
+    st.markdown("**Table 2. Data used in this project**")
+    st.table(answer_tab.source_table())
+    st.caption(f"Vehicles were found by RF-DETR 2XLarge at confidence {config.CONFIDENCE:.2f}.")
 
-    if st.checkbox("Show raw hourly data"):
-        st.write(hourly.head(500))
 
 # ==================================================================
-# 2. Data quality
+# 2. Cameras vs Google (pattern_tab.py)
 # ==================================================================
-with tabs[1]:
-    if inventory is None:
-        st.info("image_inventory.csv not found.")
-    else:
-        st.markdown("Every raw image is checked before detection. Bad images are removed so they do not "
-                    "count as empty roads. Dark images are kept but marked, because night detection is weaker.")
+def show_cameras_vs_google():
+    in_short("on weekdays, the cameras and Google are both busiest around 17:00–18:00. "
+             "But the rush hour stands out much more on Google than on the cameras.")
+    st.markdown("**How to read it:** grey lines are Google and coloured lines are our cameras. "
+                "The more they go up and down together, the better the cameras show normal traffic.")
+    matches = pattern_tab.read(pattern_folder, "pattern_matches.csv")
+    if matches is not None:
+        st.subheader("How well the cameras match Google")
+        st.plotly_chart(answer_tab.draw_scores(matches.set_index(["location_type", "measure"])["match"]), width="stretch",
+                        key="pattern_scores")
+        st.caption("How full the picture is = how much of the picture is covered by vehicles. "
+                   "Number of vehicles = how many vehicles RF-DETR counts in the picture.")
+        st.divider()
+    pattern_tab.show(pattern_folder, config.CONFIDENCE, header=False)
 
-        flag_columns = ["is_corrupt", "is_blank", "is_frozen", "is_placeholder", "is_duplicate_time", "is_dark"]
-        flag_labels = {
-            "is_corrupt": "Corrupt file", "is_blank": "Blank / no signal", "is_frozen": "Frozen feed (repeat)",
-            "is_placeholder": "Offline placeholder", "is_duplicate_time": "Duplicate timestamp",
-            "is_dark": "Dark (kept, marked)",
-        }
-        flag_counts = []
-        for column in flag_columns:
-            flag_counts.append({"problem": flag_labels[column], "images": int(inventory[column].sum())})
-        flag_counts = pd.DataFrame(flag_counts)
-
-        left, right = st.columns(2)
-        with left:
-            figure = px.bar(flag_counts, x="images", y="problem", orientation="h", text="images",
-                            title="Images flagged by each quality check")
-            figure.update_layout(yaxis_title="")
-            st.plotly_chart(figure, width="stretch")
-        with right:
-            usable_by_camera = inventory.groupby("camera_id")["is_usable"].mean().reset_index()
-            usable_by_camera = usable_by_camera.sort_values("is_usable")
-            figure = px.bar(usable_by_camera.head(20), x="is_usable", y="camera_id", orientation="h",
-                            title="20 cameras with the lowest share of usable images",
-                            labels={"is_usable": "Usable share", "camera_id": ""})
-            figure.update_xaxes(tickformat=".0%")
-            st.plotly_chart(figure, width="stretch")
-
-        inventory_copy = inventory.copy()
-        inventory_copy["date"] = inventory_copy["timestamp"].dt.date.astype(str)
-        coverage = inventory_copy.pivot_table(index="camera_id", columns="date", values="is_usable", aggfunc="sum").fillna(0)
-        figure = px.imshow(coverage, aspect="auto", color_continuous_scale="Blues",
-                           labels={"color": "Usable images"},
-                           title="Coverage: usable images per camera per day (gaps = camera down)")
-        figure.update_layout(height=650)
-        st.plotly_chart(figure, width="stretch")
-
-        left, right = st.columns(2)
-        with left:
-            inventory_copy["hour"] = inventory_copy["timestamp"].dt.hour
-            figure = px.box(inventory_copy[inventory_copy["is_usable"]], x="hour", y="brightness",
-                            points=False, title="Image brightness by hour of day")
-            figure.add_hline(y=config.DARK_BRIGHTNESS_THRESHOLD, line_dash="dash",
-                             annotation_text="dark threshold")
-            st.plotly_chart(figure, width="stretch")
-        with right:
-            if "is_night" in hourly.columns:
-                confidence = hourly.groupby(["hour"]).agg(
-                    mean_confidence=("mean_confidence", "mean")).reset_index()
-                figure = px.line(confidence, x="hour", y="mean_confidence", markers=True,
-                                 title="Average YOLO confidence by hour (lower at night)")
-                st.plotly_chart(figure, width="stretch")
-
-        per_camera_count = inventory.groupby("camera_id").size().reset_index(name="images")
-        figure = px.histogram(per_camera_count, x="images", nbins=30, title="Raw images per camera")
-        st.plotly_chart(figure, width="stretch")
 
 # ==================================================================
-# 3. Time patterns
+# 3. Traffic
 # ==================================================================
-with tabs[2]:
-    metric_label = METRIC_LABELS[main_metric]
+def show_traffic():
+    label = METRIC_LABELS[main_metric]
+    fullest = int(hourly.groupby("hour")["occupancy"].mean().idxmax())
+    share = hourly[VEHICLE_TYPES].sum() / hourly[VEHICLE_TYPES].sum().sum()
+    by_weekend = hourly.groupby("is_weekend")["vehicles"].mean()
+    weekend = (f" Weekends have {more_or_fewer(by_weekend[True] / by_weekend[False] - 1)} vehicles than weekdays."
+               if len(by_weekend) == 2 else "")
+    in_short(f"roads are fullest at **{fullest:02d}:00**.{weekend} "
+             f"Cars are {share['car']:.0%} of the vehicles and motorcycles {share['motorcycle']:.0%}.")
 
-    by_hour = hourly.groupby(["day_type", "hour"])[main_metric].mean().reset_index()
-    figure = px.line(by_hour, x="hour", y=main_metric, color="day_type", markers=True,
-                     title=f"{metric_label} by hour of day", labels={main_metric: metric_label})
-    figure.update_xaxes(dtick=2)
-    st.plotly_chart(figure, width="stretch")
-
-    left, right = st.columns(2)
+    left, right = st.columns(2, gap="large")
     with left:
+        st.subheader("When is it busy?")
+        by_hour = hourly.groupby(["day_type", "hour"])[main_metric].mean().reset_index()
+        by_hour["day_type"] = by_hour["day_type"].str.capitalize()
+        figure = px.line(by_hour, x="hour", y=main_metric, color="day_type", markers=True,
+                         color_discrete_map={"Weekday": TEAL, "Weekend": PURPLE}, labels={main_metric: label, "day_type": ""})
+        figure.update_yaxes(rangemode="tozero", title=label)
+        hour_axis(figure)
+        simple_layout(figure)
+        st.plotly_chart(figure, width="stretch", key="traffic_hours")
+    with right:
+        st.subheader("What kinds of vehicles?")
+        kinds = share.sort_values().rename(index=str.capitalize)
+        figure = go.Figure(go.Bar(x=kinds, y=kinds.index, orientation="h", marker_color=TEAL, textposition="outside",
+                                  text=[f"{value:.0%}" if value >= 0.01 else f"{value:.1%}" for value in kinds],
+                                  hovertemplate="%{y}: <b>%{x:.1%}</b><extra></extra>"))
+        figure.update_xaxes(tickformat=".0%", range=[0, kinds.max() * 1.15])
+        simple_layout(figure)
+        st.plotly_chart(figure, width="stretch", key="traffic_kinds")
+
+    st.subheader("Where is it busy?")
+    time = st.selectbox("Time of day", ["All day"] + sorted(hourly["hour"].unique()), key="map_time", width=220,
+                        format_func=lambda value: value if value == "All day" else f"{value:02d}:00–{value:02d}:59")
+    per_camera = camera_summary(hourly if time == "All day" else hourly[hourly["hour"] == time]).dropna(subset=["lat", "lon"])
+    per_camera["size"] = per_camera[main_metric].fillna(0).clip(lower=0) + 1e-6
+    figure = scatter_map(per_camera, lat="lat", lon="lon", color=main_metric, size="size", size_max=20,
+                         hover_name="camera_name", hover_data={"vehicles": ":.1f", "size": False, "lat": False, "lon": False},
+                         color_continuous_scale="YlOrRd", labels=METRIC_LABELS)
+    figure.update_layout(coloraxis_colorbar_title="")
+    st.plotly_chart(figure, width="stretch", key="traffic_map")
+    st.caption(f"Each circle is a camera. Bigger and redder = higher: {label[0].lower()}{label[1:]}.")
+
+    with st.expander("More: every day of the week, and the busiest cameras"):
         heat = hourly.pivot_table(index="weekday", columns="hour", values=main_metric, aggfunc="mean")
         heat = heat.reindex([day for day in WEEKDAY_ORDER if day in heat.index])
-        figure = px.imshow(heat, aspect="auto", color_continuous_scale="YlOrRd",
-                           title=f"{metric_label}: weekday x hour", labels={"color": ""})
-        st.plotly_chart(figure, width="stretch")
-    with right:
-        mix_by_hour = hourly.groupby("hour")[VEHICLE_TYPES].mean().reset_index()
-        mix_long = mix_by_hour.melt(id_vars="hour", var_name="type", value_name="per_image")
-        figure = px.area(mix_long, x="hour", y="per_image", color="type",
-                         title="Vehicle types by hour (average per image)")
-        st.plotly_chart(figure, width="stretch")
+        figure = px.imshow(heat, aspect="auto", color_continuous_scale="YlOrRd", labels={"color": label, "x": "Hour", "y": ""},
+                           title=f"{label}, by day and hour")
+        figure.update_coloraxes(colorbar_title="")
+        st.plotly_chart(figure, width="stretch", key="traffic_heat")
+        ranked = per_camera.sort_values(main_metric, ascending=False)[["camera_name", main_metric]].round(2)
+        ranked = ranked.rename(columns={"camera_name": "Camera", main_metric: label})
+        left, right = st.columns(2)
+        left.markdown("**10 highest cameras**")
+        left.dataframe(ranked.head(10), hide_index=True, width="stretch")
+        right.markdown("**10 lowest cameras**")
+        right.dataframe(ranked.tail(10).iloc[::-1], hide_index=True, width="stretch")
 
-    timeline = hourly.groupby("timestamp_hour")[main_metric].mean().reset_index()
-    figure = px.line(timeline, x="timestamp_hour", y=main_metric,
-                     title=f"City-wide {metric_label.lower()} over time", labels={main_metric: metric_label})
-    if holidays is not None:
-        for index, holiday in holidays.iterrows():
-            holiday_start = pd.Timestamp(holiday["date"])
-            if start_date <= holiday_start.date() <= end_date:
-                figure.add_vrect(x0=holiday_start, x1=holiday_start + pd.Timedelta(days=1),
-                                 fillcolor="green", opacity=0.12, line_width=0,
-                                 annotation_text=holiday["holiday_name"], annotation_position="top left")
-    st.plotly_chart(figure, width="stretch")
-
-    day_summary = hourly.groupby("day_type")[["vehicles", "occupancy", "motorcycle_share"]].mean().reset_index()
-    st.dataframe(day_summary.style.format({"vehicles": "{:.2f}", "occupancy": "{:.3f}", "motorcycle_share": "{:.1%}"}),
-                 hide_index=True)
 
 # ==================================================================
-# 4. Map
+# 4. Weather & air
 # ==================================================================
-with tabs[3]:
-    st.markdown("Bubble colour and size show the average for each camera. Use the slider to see one hour of the day.")
-    use_hour = st.checkbox("Filter by hour of day", value=False)
-    map_table = hourly
-    title_suffix = "all hours"
-    if use_hour:
-        hour_to_filter = st.slider("Hour", 0, 23, 8)
-        map_table = hourly[hourly["hour"] == hour_to_filter]
-        title_suffix = f"{hour_to_filter:02d}:00 - {hour_to_filter:02d}:59"
+def rain_bars(by_rain, column, title, number_format):
+    """Two bars per kind of weather: what is usual for the same cameras and hours, and what we saw."""
+    figure = go.Figure([
+        go.Bar(x=by_rain.index, y=by_rain[name], name=label, marker_color=colour, texttemplate="%{y:" + number_format + "}",
+               textposition="outside", hovertemplate="%{x}<br>" + label + ": <b>%{y:" + number_format + "}</b><extra></extra>")
+        for name, label, colour in [(f"{column}_normal", "Usual for that time", GREY), (column, "In this weather", TEAL)]])
+    figure.update_layout(title=title, barmode="group", bargap=0.35, bargroupgap=0.08,
+                         legend={"orientation": "h", "y": 1.12, "x": 0}, margin={"l": 10, "r": 10, "t": 90, "b": 10})
+    figure.update_yaxes(rangemode="tozero", tickformat=number_format.replace(".1", ".0"))
+    return figure
 
-    per_camera = camera_summary(map_table).dropna(subset=["lat", "lon"])
-    per_camera["size"] = per_camera[main_metric].fillna(0).clip(lower=0) + 1e-6
-    figure = scatter_map(
-        per_camera, lat="lat", lon="lon", color=main_metric, size="size", size_max=22,
-        hover_name="camera_name", hover_data={"camera_id": True, "vehicles": ":.1f", "occupancy": ":.3f",
-                                              "motorcycle_share": ":.0%", "size": False, "lat": False, "lon": False},
-        color_continuous_scale="Turbo", title=f"{METRIC_LABELS[main_metric]} ({title_suffix})",
-    )
-    st.plotly_chart(figure, width="stretch")
 
-    left, right = st.columns(2)
-    ranked = per_camera.sort_values(main_metric, ascending=False)
-    with left:
-        st.markdown("**Top 10 cameras**")
-        st.dataframe(ranked[["camera_id", "camera_name", main_metric]].head(10), hide_index=True)
-    with right:
-        st.markdown("**Bottom 10 cameras**")
-        st.dataframe(ranked[["camera_id", "camera_name", main_metric]].tail(10), hide_index=True)
-
-# ==================================================================
-# 5. Vehicle mix
-# ==================================================================
-with tabs[4]:
-    per_camera = camera_summary(hourly)
-
-    left, right = st.columns(2)
-    with left:
-        totals = hourly[VEHICLE_TYPES].sum().reset_index()
-        totals.columns = ["type", "total"]
-        figure = px.pie(totals, names="type", values="total", hole=0.45, title="Share of all detected vehicles")
-        st.plotly_chart(figure, width="stretch")
-    with right:
-        share_by_hour = hourly.groupby("hour")[VEHICLE_TYPES].sum()
-        share_by_hour = share_by_hour.div(share_by_hour.sum(axis=1), axis=0).reset_index()
-        share_long = share_by_hour.melt(id_vars="hour", var_name="type", value_name="share")
-        figure = px.bar(share_long, x="hour", y="share", color="type",
-                        title="Vehicle mix by hour (motorcycles take over at night?)")
-        figure.update_yaxes(tickformat=".0%")
-        st.plotly_chart(figure, width="stretch")
-
-    sorted_share = per_camera.dropna(subset=["motorcycle_share"]).sort_values("motorcycle_share")
-    figure = px.bar(sorted_share, x="camera_id", y="motorcycle_share", hover_name="camera_name",
-                    title="Motorcycle share at each camera", labels={"motorcycle_share": "Motorcycle share"})
-    figure.update_yaxes(tickformat=".0%")
-    figure.update_xaxes(showticklabels=False)
-    st.plotly_chart(figure, width="stretch")
-
-    if osm is not None and "rail_station_km" in osm.columns:
-        with_osm = pd.merge(per_camera, osm, on="camera_id", how="left")
-        figure = px.scatter(with_osm, x="rail_station_km", y="motorcycle_share", hover_name="camera_name",
-                            title="Motorcycle share vs distance to nearest BTS/MRT/rail station",
-                            labels={"rail_station_km": "Distance to station (km)",
-                                    "motorcycle_share": "Motorcycle share"})
-        figure.update_yaxes(tickformat=".0%")
-        st.plotly_chart(figure, width="stretch")
-
-    if images is not None and images["traffic_light"].sum() > 0:
-        st.subheader("Traffic lights")
-        with_light = images[(images["red_light"] + images["green_light"]) > 0].copy()
-        with_light["light_state"] = np.where(with_light["red_light"] > with_light["green_light"], "red", "green")
-        cameras_with_lights = with_light["camera_id"].nunique()
-        st.caption(f"{cameras_with_lights} cameras show a readable traffic light. Light colour is read with a simple HSV colour rule.")
-        figure = px.box(with_light, x="light_state", y="vehicles", color="light_state", points=False,
-                        color_discrete_map={"red": "#d62728", "green": "#2ca02c"},
-                        title="Vehicles in view when the visible light is red vs green")
-        st.plotly_chart(figure, width="stretch")
-
-# ==================================================================
-# 6. Weather & air
-# ==================================================================
-with tabs[5]:
+def show_weather():
     if "precipitation" not in hourly.columns:
         st.info("Weather data not found. Run step2.")
-    else:
-        st.markdown(
-            "**Relative traffic** = traffic this hour ÷ normal traffic for the same camera, hour and weekday/weekend. "
-            "1.0 = normal. This removes the time-of-day effect, because Bangkok rain mostly falls in the afternoon rush."
-        )
-        daytime = hourly[hourly["is_night"] == False]
-        level_order = ["dry", "light", "moderate", "heavy"]
+        return
+    rain_summary = summary.get("rain_summary") or {}
+    if "vehicles_relative" in rain_summary and lag_table is not None:
+        in_short(f"rain hardly changes traffic ({rain_summary['vehicles_relative']['change_percent']:+.0f}% vehicles in our week). "
+                 f"The link between heavy traffic and PM2.5 is weak ({lag_table['correlation_without_daily_cycle'].max():.2f} "
+                 "at most, where 1 is a perfect link).")
 
+    st.subheader("Does rain change traffic?")
+    st.caption("Daytime only. Grey = what is usual for the same cameras at the same hour. Green = what we saw in that weather. "
+               "Heavy rain is only 3 hours of our week, so do not rely on it.")
+    by_rain = hourly[hourly["is_night"] == False].groupby("rain_level")[
+        ["vehicles", "vehicles_normal", "occupancy", "occupancy_normal", "sharpness"]].mean()
+    by_rain = by_rain.reindex([level for level in RAIN_NAMES if level in by_rain.index]).rename(index=RAIN_NAMES)
+    left, right = st.columns(2)
+    left.plotly_chart(rain_bars(by_rain, "vehicles", "Vehicles in one picture", ".1f"), width="stretch", key="rain_vehicles")
+    right.plotly_chart(rain_bars(by_rain, "occupancy", "Picture covered by vehicles", ".1%"), width="stretch", key="rain_full")
+
+    st.subheader("Traffic, rain and PM2.5 during the week")
+    by_hour = hourly.groupby("timestamp_hour").agg(vehicles=("vehicles", "mean"), rain=("precipitation", "mean"),
+                                                   cameras=("camera_id", "nunique"))
+    by_hour = by_hour[by_hour["cameras"] >= by_hour["cameras"].max() / 2]     # skip hours when most cameras were off
+    panels = [("vehicles", "Vehicles in one picture", TEAL), ("rain", "Rain in one hour (mm)", BLUE)]
+    if city_hourly is not None:
+        by_hour["pm25"] = city_hourly.set_index("timestamp_hour")["pm25"]
+        panels.append(("pm25", "PM2.5 (µg/m³)", GREY))
+    st.plotly_chart(stacked_lines(by_hour, panels), width="stretch", key="weather_week")
+
+    with st.expander("More weather and air graphs"):
         left, right = st.columns(2)
         with left:
-            figure = px.box(daytime, x="rain_level", y="occupancy_relative", points=False,
-                            category_orders={"rain_level": level_order}, color="rain_level",
-                            color_discrete_map=RAIN_COLOURS,
-                            title="Road occupancy vs rain (daytime, relative to normal)")
-            figure.add_hline(y=1, line_dash="dash")
-            figure.update_yaxes(range=[0, 3])
-            st.plotly_chart(figure, width="stretch")
+            figure = px.bar(by_rain, y="sharpness", text_auto=".0f", color_discrete_sequence=[TEAL],
+                            labels={"rain_level": "", "sharpness": "Sharpness (higher = clearer)"},
+                            title="How sharp the pictures are in rain")
+            figure.update_traces(textposition="outside", cliponaxis=False)
+            figure.update_layout(bargap=0.5)
+            st.plotly_chart(figure, width="stretch", key="rain_sharpness")
         with right:
-            figure = px.box(daytime, x="rain_level", y="vehicles_relative", points=False,
-                            category_orders={"rain_level": level_order}, color="rain_level",
-                            color_discrete_map=RAIN_COLOURS,
-                            title="Vehicle count vs rain (daytime, relative to normal)")
-            figure.add_hline(y=1, line_dash="dash")
-            figure.update_yaxes(range=[0, 3])
-            st.plotly_chart(figure, width="stretch")
-
-        rain_summary = summary.get("rain_summary") or {}
-        if "occupancy_relative" in rain_summary:
-            column_1, column_2, column_3 = st.columns(3)
-            column_1.metric("Occupancy change in rain", f"{rain_summary['occupancy_relative']['change_percent']:+.1f}%")
-            column_2.metric("Vehicle count change in rain", f"{rain_summary['vehicles_relative']['change_percent']:+.1f}%")
-            column_3.metric("Rainy daytime hours", rain_summary["occupancy_relative"]["rainy_hours"])
-
+            by_temperature = hourly.assign(temperature=hourly["temperature_2m"].round()).groupby("temperature")["person"].mean().reset_index()
+            figure = px.line(by_temperature, x="temperature", y="person", markers=True, color_discrete_sequence=[TEAL],
+                             labels={"temperature": "Temperature (°C)", "person": "People in one picture"},
+                             title="People and temperature")
+            figure.update_yaxes(rangemode="tozero")
+            st.plotly_chart(figure, width="stretch", key="people_temperature")
         if rain_by_camera is not None and len(rain_by_camera) > 0:
-            rain_cameras = rain_by_camera.copy()
-            rain_cameras["camera_name"] = rain_cameras["camera_id"].map(camera_names)
-            rain_cameras = rain_cameras.sort_values("occupancy_change_percent")
-            figure = px.bar(rain_cameras, x="camera_id", y="occupancy_change_percent", hover_name="camera_name",
-                            color="occupancy_change_percent", color_continuous_scale="RdBu_r",
-                            color_continuous_midpoint=0,
+            rain_cameras = rain_by_camera.assign(camera_name=rain_by_camera["camera_id"].map(camera_names))
+            figure = px.bar(rain_cameras.sort_values("occupancy_change_percent"), x="camera_id", y="occupancy_change_percent",
+                            hover_name="camera_name", color_discrete_sequence=[TEAL],
+                            labels={"camera_id": "Each bar is one camera", "occupancy_change_percent": "Change (%)"},
                             title="How much fuller each camera's road gets when it rains (%)")
-            figure.update_xaxes(showticklabels=False)
-            st.plotly_chart(figure, width="stretch")
-
-        left, right = st.columns(2)
-        with left:
-            figure = px.box(hourly[hourly["is_night"] == False], x="rain_level", y="sharpness", points=False,
-                            category_orders={"rain_level": level_order},
-                            title="Image sharpness drops in rain (water on the lens)")
-            st.plotly_chart(figure, width="stretch")
-        with right:
-            temperature_bins = hourly.copy()
-            temperature_bins["temperature"] = temperature_bins["temperature_2m"].round()
-            by_temperature = temperature_bins.groupby("temperature")["person"].mean().reset_index()
-            figure = px.line(by_temperature, x="temperature", y="person", markers=True,
-                             title="People visible vs temperature")
-            st.plotly_chart(figure, width="stretch")
-
-        st.subheader("Traffic and PM2.5")
+            figure.update_xaxes(showticklabels=False, type="category")
+            st.plotly_chart(figure, width="stretch", key="rain_cameras")
         if lag_table is not None:
-            lag_long = lag_table.melt(id_vars=["lag_hours", "pm25_source"],
-                                      value_vars=["correlation", "correlation_without_daily_cycle"],
-                                      var_name="method", value_name="r")
-            figure = px.bar(lag_long, x="lag_hours", y="r", color="method", barmode="group",
-                            title=f"Correlation of traffic now with PM2.5 later ({lag_table['pm25_source'].iloc[0]})",
-                            labels={"lag_hours": "PM2.5 measured this many hours later", "r": "Correlation r"})
-            st.plotly_chart(figure, width="stretch")
-            st.caption("Raw correlation is confused by the daily cycle (both rise and fall every day). "
-                       "The second bar removes the usual value for each hour of day first, so it shows whether "
-                       "*unusually* heavy traffic is followed by *unusually* high PM2.5.")
+            figure = px.bar(lag_table, x="lag_hours", y="correlation_without_daily_cycle", color_discrete_sequence=[TEAL],
+                            title="When traffic is unusually heavy, is PM2.5 unusually high some hours later?",
+                            labels={"lag_hours": "Hours later", "correlation_without_daily_cycle": "Link (1 = perfect)"})
+            st.plotly_chart(figure, width="stretch", key="pm25_lag")
 
-        if city_hourly is not None:
-            city = city_hourly[(city_hourly["timestamp_hour"].dt.date >= start_date)
-                               & (city_hourly["timestamp_hour"].dt.date <= end_date)]
-            figure = go.Figure()
-            figure.add_trace(go.Scatter(x=city["timestamp_hour"], y=city["vehicles"], name="Vehicles per image"))
-            figure.add_trace(go.Scatter(x=city["timestamp_hour"], y=city["pm25"], name="PM2.5 (µg/m³)", yaxis="y2"))
-            figure.update_layout(title="City-wide traffic and PM2.5 over time",
-                                 yaxis=dict(title="Vehicles per image"),
-                                 yaxis2=dict(title="PM2.5", overlaying="y", side="right"),
-                                 legend=dict(orientation="h"))
-            st.plotly_chart(figure, width="stretch")
 
 # ==================================================================
-# 7. Places (OpenStreetMap)
+# 5. Roads & places
 # ==================================================================
-with tabs[6]:
-    if osm is None:
-        st.info("OpenStreetMap features not found. Run step2.")
-    else:
+PLACE_NAMES = {"n_school": "Schools", "n_hospital": "Hospitals", "n_mall": "Malls", "n_market": "Markets",
+               "n_restaurant": "Restaurants and cafes", "n_temple": "Temples", "n_bus_stop": "Bus stops",
+               "n_fuel": "Petrol stations", "n_office": "Offices"}
+
+
+MIN_CAMERAS_PER_BAR = 10
+
+
+def vehicles_near_places():
+    """Average vehicles in one picture, for cameras with and without each kind of place within 500 m (biggest difference first)."""
+    table = camera_summary(hourly).merge(osm, on="camera_id")
+    rows, left_out = {}, []
+    for column, name in PLACE_NAMES.items():
+        if column not in table.columns:
+            continue
+        near = table.loc[table[column] > 0, "vehicles"]
+        far = table.loc[table[column] == 0, "vehicles"]
+        if min(len(near), len(far)) < MIN_CAMERAS_PER_BAR:
+            left_out.append(name)
+        else:
+            rows[name] = {"near": near.mean(), "far": far.mean(), "near_cameras": len(near), "far_cameras": len(far)}
+    places = pd.DataFrame.from_dict(rows, orient="index")
+    if len(places) > 0:
+        places = places.loc[(places["near"] - places["far"]).abs().sort_values(ascending=False).index]
+    return places, left_out
+
+
+def show_roads():
+    if "location_type" not in hourly.columns:
+        st.info("Run `python camera_location_type.py` to split the cameras into intersections and normal roads.")
+        return
+    kinds = [kind for kind in ["Normal road", "Intersection"] if kind in hourly["location_type"].unique()]
+    colours = {"Normal road": BLUE, "Intersection": ORANGE, "Unknown": GREY}
+    averages = hourly.groupby("location_type").agg(cameras=("camera_id", "nunique"), vehicles=("vehicles", "mean"),
+                                                   occupancy=("occupancy", "mean"))
+    spells = None
+    if images_all is not None:
+        spells = spells_with_places()
+        spells = spells[spells["camera_id"].isin(hourly["camera_id"].unique())]
+        jams = spells.groupby("location_type")["long"].mean()
+    if len(kinds) == 2:
+        road, junction = averages.loc["Normal road"], averages.loc["Intersection"]
+        text = (f"an intersection picture has {junction['vehicles']:.1f} vehicles on average, and a normal-road picture "
+                f"{road['vehicles']:.1f}.")
+        if spells is not None:
+            text += (f" But normal roads are crowded for 30 minutes or more {jams['Normal road']:.1f} times a week per camera, "
+                     f"and intersections {jams['Intersection']:.1f} times.")
+        in_short(text)
+
+    st.subheader("Normal roads and intersections")
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown(f"**{METRIC_LABELS[main_metric]}, by time of day**")
+        profile = hourly.groupby(["location_type", "hour"])[main_metric].mean().reset_index()
+        figure = px.line(profile, x="hour", y=main_metric, color="location_type", markers=True, color_discrete_map=colours,
+                         category_orders={"location_type": kinds}, labels={main_metric: METRIC_LABELS[main_metric], "location_type": ""})
+        figure.update_yaxes(rangemode="tozero", title="")
+        hour_axis(figure)
+        simple_layout(figure)
+        st.plotly_chart(figure, width="stretch", key="roads_hours")
+    with right:
+        if spells is not None:
+            st.markdown("**Long crowded times (30+ minutes) per camera in the week**")
+            values = jams.reindex(kinds)
+            figure = go.Figure(go.Bar(x=[f"{kind} ({int(averages.loc[kind, 'cameras'])} cameras)" for kind in kinds], y=values,
+                                      marker_color=[colours[kind] for kind in kinds], texttemplate="%{y:.1f}", textposition="outside",
+                                      hovertemplate="%{x}: <b>%{y:.1f}</b><extra></extra>"))
+            figure.update_yaxes(range=[0, values.max() * 1.2])
+            simple_layout(figure)
+            figure.update_layout(bargap=0.5)
+            st.plotly_chart(figure, width="stretch", key="roads_jams")
+
+    left, right = st.columns(2, gap="large")
+    with left:
+        if spells is not None and camera_signals is not None:
+            st.subheader("Does a traffic light matter?")
+            st.markdown("**Crowded times that last 30 minutes or more**")
+            group = np.where(spells["location_type"] != "Intersection", "Normal road",
+                             np.where(spells["has_signal_nearby"] == True, "Intersection, light on map",
+                                      "Intersection, no light on map"))
+            by_group = spells.groupby(group)["long_share"].agg(["mean", "size"])
+            figure = go.Figure(go.Bar(x=by_group["mean"], y=[f"{name} ({size})" for name, size in by_group["size"].items()],
+                                      orientation="h", marker_color=[BLUE if name == "Normal road" else ORANGE for name in by_group.index],
+                                      texttemplate="%{x:.1%}", textposition="outside",
+                                      hovertemplate="%{y}: <b>%{x:.1%}</b><extra></extra>"))
+            figure.update_xaxes(range=[0, by_group["mean"].max() * 1.2], tickformat=".0%")
+            simple_layout(figure, 300)
+            figure.update_layout(margin_t=10)
+            st.plotly_chart(figure, width="stretch", key="roads_lights")
+            st.caption("The number of cameras is in brackets. A red-light queue clears in minutes, but a jam stays. OpenStreetMap's "
+                       "list of lights is not complete, so “no light on map” does not prove there is no light.")
+    with right:
+        if osm is not None:
+            st.subheader("Do nearby places matter?")
+            places, left_out = vehicles_near_places()
+            if len(places) == 0:
+                st.info("Choose more cameras in Filters to see this graph.")
+            else:
+                st.markdown("**Vehicles in one picture, for cameras near each place and cameras that are not**")
+                figure = go.Figure([
+                    go.Bar(x=places[column], y=places.index, orientation="h", name=label, marker_color=colour, texttemplate="%{x:.1f}",
+                           textposition="outside", customdata=places[f"{column}_cameras"],
+                           hovertemplate=f"%{{y}}, {label.lower()}: <b>%{{x:.1f}}</b> vehicles (%{{customdata}} cameras)<extra></extra>")
+                    for column, label, colour in [("near", "Near one (within 500 m)", TEAL), ("far", "Not near one", GREY)]])
+                figure.update_xaxes(range=[0, places[["near", "far"]].max().max() * 1.15])
+                figure.update_yaxes(autorange="reversed")
+                simple_layout(figure, 60 * len(places) + 60)
+                figure.update_layout(barmode="group", bargap=0.3, bargroupgap=0.05)
+                st.plotly_chart(figure, width="stretch", key="roads_places")
+                top = places.iloc[0]
+                st.caption(f"If the two bars are almost the same, the place hardly matters. The biggest difference is {top.name.lower()}: "
+                           f"{top['near']:.1f} vehicles near one and {top['far']:.1f} elsewhere. "
+                           + (f"Not shown, because almost all or almost none of the cameras are near one: {', '.join(left_out).lower()}."
+                              if left_out else ""))
+
+    with st.expander("More: where the cameras are, and which type each one is"):
         per_camera = camera_summary(hourly)
-        with_osm = pd.merge(per_camera, osm, on="camera_id", how="left")
+        per_camera["location_type"] = per_camera["camera_id"].map(location_by_camera).fillna("Unknown")
+        figure = scatter_map(per_camera.dropna(subset=["lat", "lon"]), lat="lat", lon="lon", color="location_type", size="vehicles",
+                             size_max=16, hover_name="camera_name", hover_data={"vehicles": ":.1f", "lat": False, "lon": False},
+                             color_discrete_map=colours, labels={"location_type": "", "vehicles": "Vehicles in one picture"})
+        st.plotly_chart(figure, width="stretch", key="roads_map")
+        table = location_types.assign(camera_name=location_types["camera_id"].map(camera_names))
+        st.dataframe(table[["camera_id", "camera_name", "location_type", "reason", "osm_main_road_names"]],
+                     hide_index=True, width="stretch")
 
-        place_columns = [column for column in with_osm.columns if column.startswith("n_")]
-        place_columns = place_columns + [column for column in ["road_rank", "road_lanes", "rail_station_km"]
-                                         if column in with_osm.columns]
-        correlation_rows = []
-        for column in place_columns:
-            correlation_rows.append({
-                "feature": column,
-                "with vehicles": with_osm[column].corr(with_osm["vehicles"]),
-                "with motorcycle share": with_osm[column].corr(with_osm["motorcycle_share"]),
-                "with people": with_osm[column].corr(with_osm["person"]),
-            })
-        correlations = pd.DataFrame(correlation_rows).set_index("feature")
-        figure = px.imshow(correlations, text_auto=".2f", color_continuous_scale="RdBu_r", zmin=-1, zmax=1,
-                           aspect="auto", title="What is around a camera vs what it sees (correlation across cameras)")
-        st.plotly_chart(figure, width="stretch")
-
-        left, right = st.columns(2)
-        with left:
-            if "road_type" in with_osm.columns:
-                figure = px.box(with_osm, x="road_type", y="vehicles", points="all", hover_name="camera_name",
-                                title="Vehicles per image by road type")
-                st.plotly_chart(figure, width="stretch")
-        with right:
-            figure = px.scatter(with_osm, x="n_restaurant", y="person", hover_name="camera_name",
-                                size="vehicles", title="Restaurants & cafes within 500 m vs people visible",
-                                labels={"n_restaurant": "Restaurants/cafes within 500 m", "person": "People per image"})
-            st.plotly_chart(figure, width="stretch")
 
 # ==================================================================
-# 8. Camera groups (KMeans)
+# 6. Prediction
 # ==================================================================
-with tabs[7]:
+def show_prediction():
+    if model_results is None:
+        st.info("Model results not found. Run step3.")
+        return
+    best = model_results.loc[model_results["MAE"].idxmin()]
+    baseline = model_results.loc[model_results["model"].str.startswith("Baseline"), "MAE"].iloc[0]
+    families = importance.groupby("family")["importance"].sum().sort_values() if importance is not None else None
+    text = (f"our best model ({best['model']}) predicts the number of vehicles in a picture with an average error of "
+            f"**{best['MAE']:.1f} vehicles**. Just using each camera's usual number gives an error of {baseline:.1f}.")
+    if families is not None and "Camera history" in families:
+        text += f" What helps most is **each camera's past traffic** ({families['Camera history']:.0%})."
+    in_short(text)
+
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.subheader("Which model is best?")
+        models = model_results.sort_values("MAE", ascending=False)
+        names = models["model"].where(~models["model"].str.startswith("Baseline"), "Usual number (no model)")
+        figure = go.Figure(go.Bar(x=models["MAE"], y=names, orientation="h", texttemplate="%{x:.1f}", textposition="outside",
+                                  marker_color=[TEAL if name == best["model"] else GREY for name in models["model"]],
+                                  hovertemplate="%{y}: <b>%{x:.2f}</b> vehicles<extra></extra>"))
+        figure.update_xaxes(range=[0, models["MAE"].max() * 1.15], title="Average error in vehicles (shorter is better)")
+        simple_layout(figure, 340)
+        figure.update_layout(margin_t=10)
+        st.plotly_chart(figure, width="stretch", key="model_error")
+    with right:
+        if families is not None:
+            st.subheader("What helps the prediction?")
+            names = families.rename({"Camera history": "The camera's past traffic", "Time": "Time and day",
+                                     "Place": "Nearby places and roads"})
+            figure = go.Figure(go.Bar(x=names, y=names.index, orientation="h", marker_color=TEAL, texttemplate="%{x:.0%}",
+                                      textposition="outside", hovertemplate="%{y}: <b>%{x:.0%}</b><extra></extra>"))
+            figure.update_xaxes(range=[0, names.max() * 1.15], tickformat=".0%")
+            simple_layout(figure, 340)
+            figure.update_layout(margin_t=10)
+            st.plotly_chart(figure, width="stretch", key="model_families")
+
+    if predictions is not None:
+        st.subheader("See the prediction for one camera")
+        camera = st.selectbox("Camera", sorted(predictions["camera_id"].unique()), key="prediction_camera",
+                              format_func=lambda c: f"{c} - {camera_names.get(c, '')}")
+        one_camera = predictions[predictions["camera_id"] == camera].set_index("timestamp_hour").sort_index().asfreq("h")
+        figure = go.Figure([
+            go.Scatter(x=one_camera.index, y=one_camera["vehicles"], name="What the camera saw", line={"color": TEAL, "width": 2.5}),
+            go.Scatter(x=one_camera.index, y=one_camera[best["model"]], name="Our prediction",
+                       line={"color": GREY, "width": 2.5, "dash": "dot"})])
+        figure.update_yaxes(rangemode="tozero", title="Vehicles in one picture")
+        simple_layout(figure)
+        st.plotly_chart(figure, width="stretch", key="prediction_line")
+
+    with st.expander("More: how we tested the models"):
+        split = summary.get("model_split", {})
+        st.markdown(f"The models learned from the hours before **{split.get('split_time', '?')}** ({split.get('train_rows', '?')} rows) "
+                    f"and were tested on the hours after ({split.get('test_rows', '?')} rows).")
+        st.dataframe(model_results.round(2), hide_index=True, width="stretch")
+        if importance is not None:
+            figure = px.bar(importance.sort_values("importance").tail(15), x="importance", y="feature", orientation="h",
+                            color_discrete_sequence=[TEAL], title="The 15 most useful columns (Random Forest)",
+                            labels={"importance": "", "feature": ""})
+            figure.update_xaxes(tickformat=".0%")
+            st.plotly_chart(figure, width="stretch", key="model_features")
+
+
+# ==================================================================
+# 7. Our data
+# ==================================================================
+EXAMPLE_CAMERA, EXAMPLE_TIME = "1815", pd.Timestamp("2026-08-26 17:55:44")      # the picture we follow in "Transforming the data"
+MIN_CAMERAS = 80      # the same as in analyse_google_match.py
+
+
+def transform_steps():
+    """What we did to the data, and what it did to one real picture."""
+    steps = [
+        ("1. Read the date and time", "Every picture's file name has its date and time. We split it into day, hour, and weekday or weekend."),
+        ("2. Count the vehicles", "RF-DETR finds the vehicles in each picture."),
+        ("3. Measure how full it is", "Area of all the vehicle boxes ÷ area of the picture."),
+        ("4. Make cameras comparable", "Some cameras see more road than others, so we divide each camera by its own average."),
+        ("5. Sort the cameras", "Intersection or normal road, from the camera's name. We checked a few by hand."),
+        ("6. Turn Google's colours into numbers", "Green = 1, yellow = 2, red = 3, dark red = 4. We average the colours of the road at the camera."),
+        ("7. Match with Google", "Same camera, same day of the week, nearest 5 minutes. Then we average every hour."),
+        ("8. Add the other data", f"We average the pictures into {len(hourly_all):,} rows (one per camera per hour), then add the weather, "
+                                  "air and nearby places."),
+    ]
+    table = pd.DataFrame(steps, columns=["Step", "What we did"])
+
+    # The example: one picture
+    if images_all is None:
+        return table
+    google = load_csv("google_traffic_by_type.csv")
+    of_camera = images_all[images_all["camera_id"] == EXAMPLE_CAMERA]
+    picture = of_camera[of_camera["timestamp"] == EXAMPLE_TIME]
+    hour = hourly_all[(hourly_all["camera_id"] == EXAMPLE_CAMERA) & (hourly_all["timestamp_hour"] == EXAMPLE_TIME.floor("h"))]
+    if google is None or len(picture) == 0 or len(hour) == 0:
+        return table
+    picture, hour = picture.iloc[0], hour.iloc[0]
+    cameras_per_hour = images_all.groupby("timestamp_hour")["camera_id"].nunique()
+    usual = of_camera.loc[of_camera["timestamp_hour"].map(cameras_per_hour) >= MIN_CAMERAS, "vehicles"].mean()
+    nearest = EXAMPLE_TIME.round("5min")
+    colour = google.loc[(google["camera_id"] == EXAMPLE_CAMERA) & (google["day"] == nearest.day_name())
+                        & (google["time"] == f"{nearest:%H:%M}"), "congestion"].iloc[0]
+    table["Example: one picture"] = [
+        f"…{EXAMPLE_TIME:%Y%m%d_%H%M%S}.jpg → {EXAMPLE_TIME:%A %d %B, %H:%M}",
+        f"{picture['vehicles']:.0f} vehicles",
+        f"{picture['occupancy']:.1%} of the picture is vehicles",
+        f"{picture['vehicles']:.0f} ÷ {usual:.1f} = {picture['vehicles'] / usual:.2f} times its average",
+        f"{camera_names.get(EXAMPLE_CAMERA, '')} → intersection (แยก = intersection)",
+        f"{colour:.2f} (between green and dark red)" if not 1 < colour < 2 else f"{colour:.2f} (between green and yellow)",
+        f"Our {EXAMPLE_TIME:%A %H:%M} picture ↔ Google's typical {nearest:%A %H:%M}",
+        f"{hour['timestamp_hour']:%H}:00–{hour['timestamp_hour']:%H}:59 → {hour['vehicles']:.1f} vehicles, "
+        f"{hour['temperature_2m']:.0f} °C, {hour['precipitation']:.1f} mm rain",
+    ]
+    return table
+
+
+def show_cleaning(inventory):
+    st.subheader("Clean: removing broken pictures")
+    st.markdown("We check every picture first. Broken ones are removed, so they do not count as empty roads.")
+    blank, frozen = inventory["is_blank"], inventory["is_frozen"] & ~inventory["is_blank"]      # blank counts once
+    checks = pd.Series({"Blank (removed)": int(blank.sum()), "Frozen: same as the last picture (removed)": int(frozen.sum()),
+                        "Dark (kept)": int(inventory["is_dark"].sum()), "Cannot be opened": int(inventory["is_corrupt"].sum()),
+                        "Two pictures at the same time": int(inventory["is_duplicate_time"].sum())}).iloc[::-1]
+    figure = go.Figure(go.Bar(x=checks, y=checks.index, orientation="h", marker_color=TEAL, texttemplate="%{x:,}", textposition="outside",
+                              hovertemplate="%{y}: <b>%{x:,}</b> pictures<extra></extra>"))
+    figure.update_xaxes(range=[0, checks.max() * 1.15], title="Pictures")
+    simple_layout(figure, 300)
+    figure.update_layout(margin_t=10)
+    st.plotly_chart(figure, width="stretch", key="data_checks")
+    if images_all is not None:
+        cameras_per_hour = images_all.groupby("timestamp_hour")["camera_id"].nunique()
+        st.caption(f"To compare with Google, we only use the {(cameras_per_hour >= MIN_CAMERAS).sum()} hours (of {len(cameras_per_hour)}) "
+                   f"when at least {MIN_CAMERAS} cameras had pictures.")
+
+
+def show_data():
+    inventory = load_csv("image_inventory.csv", ["timestamp"])
+    if inventory is not None:
+        removed = int((~inventory["is_usable"]).sum())
+        in_short(f"we started with **{len(inventory):,} pictures** from 100 cameras, removed {removed:,} broken ones "
+                 f"({removed / len(inventory):.1%}), turned the rest into numbers, and matched them with Google.")
+
+    st.subheader("How it all fits together")
+    st.graphviz_chart("""
+    digraph {
+        rankdir=LR; bgcolor="transparent"; edge [color="#8c8c8c"];
+        node [shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#8c8c8c", fontname="Helvetica", fontsize=12];
+        raw [label="Camera pictures\\n100 cameras, 25-31 Aug", fillcolor="#fde8d8"];
+        check [label="Remove broken\\npictures"];
+        count [label="RF-DETR finds\\nthe vehicles"];
+        outside [label="Outside data\\nweather, air, roads,\\nplaces, camera locations", fillcolor="#fde8d8"];
+        google [label="Google Maps\\ntypical traffic", fillcolor="#fde8d8"];
+        table_ [label="One table:\\nevery camera, every hour"];
+        compare [label="Compare cameras\\nwith Google"];
+        answer [label="Answer", fillcolor="#e3f4e6"];
+        extra [label="Extra analysis:\\nweather, roads, prediction", fillcolor="#e3f4e6"];
+        raw -> check -> count -> compare -> answer; google -> compare; count -> table_ -> extra; outside -> table_; outside -> compare;
+    }
+    """)
+
+    st.subheader("Get: where our data comes from")
+    lights = ("Traffic lights in Bangkok" if camera_signals is None or traffic_signals is None else
+              f"{len(traffic_signals)} traffic lights; {int(camera_signals['has_signal_nearby'].sum())} of our cameras have one nearby")
+    sources = pd.DataFrame([
+        ("Camera pictures", "Given by the course", "61,319 pictures, 100 cameras", "Everything"),
+        ("Camera locations (cctv_info.csv)", "Given by the course", "Names and locations of the 100 cameras", "Maps, and finding each camera on Google"),
+        ("Google Maps typical traffic", "Web scraping (Selenium)", "A typical week, every 5 minutes", "Summary, Cameras vs Google"),
+        ("OpenStreetMap roads and places", "API", "Roads, places within 500 m, train stations", "Cameras vs Google, Roads & places, Prediction"),
+        ("OpenStreetMap traffic lights", "API", lights, "Roads & places"),
+        ("Open-Meteo weather", "API", "Every hour: rain, temperature, wind, sunrise and sunset", "Weather & air, Prediction"),
+        ("Open-Meteo air quality", "API", "Every hour: PM2.5 and PM10 (from a model)", "Weather & air"),
+        ("Python holidays package", "Package", "Thai public holidays: none in our week", "Checking that our week is normal"),
+        ("Air4Thai", "API", "Not used: no hourly history", "–"),
+        ("timeanddate.com", "Web scraping", "Not used: its holiday table is gone", "–"),
+    ], columns=["Source", "How we got it", "What we got", "Where we use it"])
+    st.table(sources.set_index("Source"))
+
+    if inventory is not None:
+        show_cleaning(inventory)
+
+    st.subheader("Transform: turning pictures into numbers")
+    st.markdown("We cannot compare a picture with a map, so we turn both into numbers. "
+                "The last column follows **one real picture** through every step.")
+    st.table(transform_steps().set_index("Step"))
+
+    if inventory is None:
+        return
+    with st.expander("More: good pictures per camera and day"):
+        coverage = inventory.assign(date=inventory["timestamp"].dt.strftime("%d %b")).pivot_table(
+            index="camera_id", columns="date", values="is_usable", aggfunc="sum").fillna(0)
+        figure = px.imshow(coverage, aspect="auto", color_continuous_scale="Blues", labels={"color": "Good pictures", "x": "", "y": "Camera"})
+        figure.update_yaxes(type="category")
+        figure.update_layout(height=650)
+        st.plotly_chart(figure, width="stretch", key="data_coverage")
+        confidence = hourly.groupby("hour")["mean_confidence"].mean().reset_index()
+        figure = px.line(confidence, x="hour", y="mean_confidence", markers=True, color_discrete_sequence=[TEAL],
+                         title="How sure RF-DETR is, by time of day", labels={"mean_confidence": "Average confidence"})
+        hour_axis(figure)
+        st.plotly_chart(figure, width="stretch", key="data_confidence")
+
+
+# ==================================================================
+# Hidden in config.py: Camera groups (KMeans)
+# ==================================================================
+def show_camera_groups():
+    from sklearn.cluster import KMeans
+
     st.markdown("Each camera becomes a 24-number vector (traffic at each hour ÷ its own average), so cameras "
                 "are grouped by the **shape** of their day, not by how big the road is.")
 
@@ -817,66 +1019,11 @@ with tabs[7]:
         figure.update_traces(marker={"size": 12})
         st.plotly_chart(figure, width="stretch")
 
-# ==================================================================
-# 9. Prediction
-# ==================================================================
-with tabs[8]:
-    if model_results is None:
-        st.info("Model results not found. Run step3.")
-    else:
-        split = summary.get("model_split", {})
-        st.markdown(
-            f"Target: average vehicles per image in a camera-hour. Trained on hours before "
-            f"**{split.get('split_time', '?')}** ({split.get('train_rows', '?')} rows), tested on the hours after "
-            f"({split.get('test_rows', '?')} rows). A time split avoids testing on hours the model has almost seen."
-        )
-        left, right = st.columns(2)
-        with left:
-            st.dataframe(model_results.style.format({"MAE": "{:.3f}", "RMSE": "{:.3f}", "R2": "{:.3f}"}),
-                         hide_index=True, width="stretch")
-            figure = px.bar(model_results, x="MAE", y="model", orientation="h", text_auto=".2f",
-                            title="Mean absolute error on the test hours (lower is better)")
-            figure.update_layout(yaxis_title="")
-            st.plotly_chart(figure, width="stretch")
-        with right:
-            if importance is not None:
-                figure = px.bar(importance.sort_values("importance").tail(15), x="importance", y="feature",
-                                color="family", orientation="h", title="Random Forest feature importance (top 15)")
-                st.plotly_chart(figure, width="stretch")
-                family = importance.groupby("family")["importance"].sum().reset_index()
-                figure = px.pie(family, names="family", values="importance", hole=0.45,
-                                title="Importance by feature group")
-                st.plotly_chart(figure, width="stretch")
-
-        if predictions is not None:
-            model_columns = [column for column in predictions.columns
-                             if column not in ["camera_id", "timestamp_hour", "vehicles"]]
-            chosen_model = st.selectbox("Model to inspect", model_columns,
-                                        index=model_columns.index("Random Forest") if "Random Forest" in model_columns else 0)
-            left, right = st.columns(2)
-            with left:
-                sample = predictions.sample(min(3000, len(predictions)), random_state=1)
-                figure = px.scatter(sample, x="vehicles", y=chosen_model, opacity=0.3,
-                                    title=f"Actual vs predicted ({chosen_model})",
-                                    labels={"vehicles": "Actual", chosen_model: "Predicted"})
-                max_value = float(sample["vehicles"].max())
-                figure.add_shape(type="line", x0=0, y0=0, x1=max_value, y1=max_value, line=dict(dash="dash"))
-                st.plotly_chart(figure, width="stretch")
-            with right:
-                camera_for_plot = st.selectbox("Camera", sorted(predictions["camera_id"].unique()),
-                                               format_func=lambda c: f"{c} - {camera_names.get(c, '')}")
-                one_camera = predictions[predictions["camera_id"] == camera_for_plot].sort_values("timestamp_hour")
-                figure = go.Figure()
-                figure.add_trace(go.Scatter(x=one_camera["timestamp_hour"], y=one_camera["vehicles"], name="Actual"))
-                figure.add_trace(go.Scatter(x=one_camera["timestamp_hour"], y=one_camera[chosen_model],
-                                            name=chosen_model, line=dict(dash="dot")))
-                figure.update_layout(title="Test period: actual vs predicted", legend=dict(orientation="h"))
-                st.plotly_chart(figure, width="stretch")
 
 # ==================================================================
-# 10. Anomalies
+# Hidden in config.py: Anomalies
 # ==================================================================
-with tabs[9]:
+def show_anomalies():
     if anomalies_all is None or len(anomalies_all) == 0:
         st.info("No anomalies found.")
     else:
@@ -904,8 +1051,9 @@ with tabs[9]:
         st.plotly_chart(figure, width="stretch")
         st.dataframe(anomalies.head(100), hide_index=True, width="stretch")
 
+
 # ==================================================================
-# 11. Camera explorer
+# Camera explorer
 # ==================================================================
 def find_image_file(row):
     """The path saved in Step 1, or the same file inside this project's cctv_images folder."""
@@ -917,26 +1065,37 @@ def find_image_file(row):
     return None
 
 
-BOXES_BY_CAMERA_DIR = os.path.join(COMPARE_DIR, "boxes_by_camera")
-BOX_FOLDERS = {"YOLOv8s": "yolo", "RF-DETR 2XLarge": "rfdetr"}
+BOXES_DIR = os.path.join(COMPARE_DIR, "boxes_by_camera", "rfdetr")
 BOX_CLASS_COLOURS = {"car": "#4fc3f7", "motorcycle": "#ffb300", "bus": "#ab47bc", "truck": "#ef5350",
                      "bicycle": "#9ccc65", "person": "#ffffff", "traffic_light": "#26a69a"}
 
 
 @st.cache_data(show_spinner=False, max_entries=20)
-def camera_boxes(detector_name, camera_id):
-    """Every box one detector found in one camera's pictures (compare_detectors.py --box-index)."""
-    folder = os.path.join(BOXES_BY_CAMERA_DIR, BOX_FOLDERS[detector_name], f"camera_id={camera_id}")
-    if not os.path.isdir(folder):
-        return None
+def read_boxes(folder, changed):
     return pd.read_parquet(folder)
 
 
-def draw_saved_boxes(image_file, image_boxes, scale=2):
-    """Draw saved boxes on a picture (enlarged 2x so the labels are readable)."""
+def camera_boxes(camera_id):
+    """Every box RF-DETR found in one camera's pictures (compare_detectors.py --box-index)."""
+    folder = os.path.join(BOXES_DIR, f"camera_id={camera_id}")
+    if not os.path.isdir(folder):
+        return None
+    return read_boxes(folder, os.path.getmtime(folder))      # read again when the files change
+
+
+def draw_saved_boxes(image_file, image_boxes, outlines, shade, scale=2):
+    """Draw saved boxes on a picture (enlarged 2x so the labels are readable). shade=True fills the part covered by vehicles."""
     from PIL import Image, ImageDraw
     picture = Image.open(image_file).convert("RGB")
     picture = picture.resize((picture.width * scale, picture.height * scale), Image.BILINEAR)
+    if shade:
+        covered = Image.new("L", picture.size, 0)
+        fill = ImageDraw.Draw(covered)
+        for box in image_boxes[image_boxes["class_name"].isin(config.VEHICLE_COLUMNS)].itertuples():
+            fill.rectangle([box.x0 * scale, box.y0 * scale, box.x1 * scale, box.y1 * scale], fill=130)
+        picture.paste(Image.new("RGB", picture.size, ORANGE), mask=covered)
+    if not outlines:
+        return picture
     draw = ImageDraw.Draw(picture)
     for box in image_boxes.itertuples():
         colour = BOX_CLASS_COLOURS.get(box.class_name, "#ffffff")
@@ -946,105 +1105,129 @@ def draw_saved_boxes(image_file, image_boxes, scale=2):
     return picture
 
 
-@st.cache_resource(show_spinner=False)
-def load_yolo_model():
-    from ultralytics import YOLO
-    return YOLO(os.path.join(config.PROJECT_DIR, config.YOLO_MODEL))
+# Our data sets: name -> what the columns mean
+EXPLORER_DATA = {
+    "Google Maps: typical traffic": "One row per picture: Google's typical traffic on the same day of the week, at the nearest 5 minutes. "
+                                    "congestion goes from 1 (all green) to 4 (all dark red). pct_ columns are the % of the road with "
+                                    "each colour.",
+    "RF-DETR: % of the picture covered": "One row per picture. picture covered = the area of all the vehicle boxes ÷ the area of the "
+                                         "picture. The other columns show how much of that is cars, motorcycles and so on.",
+    "RF-DETR: vehicles in the pictures": "One row per picture. occupancy is how much of the picture is covered by vehicles (0.1 = 10%).",
+    "Open-Meteo: weather": "One row per hour, so it is the same for all these pictures. Temperature in °C, rain in mm, wind in km/h.",
+    "Open-Meteo: air quality": "One row per hour, so it is the same for all these pictures. All values except us_aqi are in µg/m³.",
+    "OpenStreetMap: roads and places": "The same at any time. n_ columns are the number of places within 500 m.",
+    "OpenStreetMap: traffic lights": "The same at any time. nearest_signal_m is the distance to the nearest light on the map, in metres.",
+    "Camera location": "The same at any time.",
+}
 
 
-@st.cache_data(show_spinner=False, max_entries=300)
-def image_with_yolo_boxes(image_path, confidence=config.YOLO_CONFIDENCE):
-    """Run the same YOLO model as Step 1 on one image and draw its boxes."""
-    from PIL import Image
-    model = load_yolo_model()
-    picture = Image.open(image_path).convert("RGB")   # PIL handles the Thai file names on Windows
-    result = model.predict(source=picture, imgsz=config.YOLO_IMAGE_SIZE, conf=confidence,
-                           classes=list(config.YOLO_CLASSES.keys()), device=config.pick_yolo_device(),
-                           verbose=False)[0]
-    return result.plot()[:, :, ::-1]   # YOLO draws in BGR, Streamlit wants RGB
+@st.cache_resource(show_spinner="Loading the Google data...")
+def google_table(file_name, changed):
+    return pd.read_csv(path(file_name), dtype={"camera_id": str}, encoding="utf-8-sig")
 
 
-with tabs[10]:
+def google_of_camera(camera_id):
+    """Google's rows for one camera, the file they are in, and whether our comparison uses them."""
+    for file_name, compared in [("google_traffic_by_type.csv", True), ("google_typical_traffic.csv", False)]:
+        if os.path.exists(path(file_name)):
+            table = google_table(file_name, os.path.getmtime(path(file_name)))
+            rows = table[table["camera_id"] == camera_id]
+            if len(rows) > 0:
+                return rows, file_name, compared
+    return None, None, False
+
+
+def covered_rows(camera_id, pictures):
+    """How much of each picture is covered by vehicles, in %, and by each kind of vehicle."""
+    table = pd.DataFrame({"picture": pictures["timestamp"].dt.strftime("%H:%M"), "picture covered (%)": pictures["occupancy"] * 100})
+    boxes = camera_boxes(camera_id)
+    if boxes is not None:
+        boxes = boxes[boxes["file_name"].isin(pictures["file_name"]) & (boxes["score"] >= round(detector_threshold, 2))
+                      & boxes["class_name"].isin(config.VEHICLE_COLUMNS)]
+        area = (boxes["x1"] - boxes["x0"]) * (boxes["y1"] - boxes["y0"])
+        by_kind = area.groupby([boxes["file_name"], boxes["class_name"].astype(str)]).sum().unstack(fill_value=0)
+        by_kind = by_kind.reindex(index=pictures["file_name"], columns=config.VEHICLE_COLUMNS, fill_value=0)
+        shares = by_kind.div(by_kind.sum(axis=1).replace(0, 1), axis=0)      # 0 boxes: 0% for every kind
+        for kind, words in [("car", "cars"), ("motorcycle", "motorcycles"), ("bus", "buses"), ("truck", "trucks"),
+                            ("bicycle", "bicycles")]:
+            table[f"{words} (%)"] = shares[kind].values * table["picture covered (%)"].values
+    return table.astype({column: float for column in table.columns[1:]}).round(1)
+
+
+def explorer_rows(data_name, camera_id, pictures):
+    """The CSV rows that belong to this camera and these pictures: (table, file name, extra note)."""
+    times = pictures["timestamp"]
+    picture_times = times.dt.strftime("%H:%M").rename("picture")
+    if data_name.startswith("Google"):
+        google, file_name, compared = google_of_camera(camera_id)
+        if google is None:
+            return None, "", ""
+        nearest = times.dt.round("5min")
+        keys = pd.DataFrame({"picture": picture_times, "day": nearest.dt.day_name(), "time": nearest.dt.strftime("%H:%M")})
+        columns = ["day", "time", "traffic", "congestion", "pct_fast", "pct_medium", "pct_slow", "pct_very_slow"]
+        note = "" if compared else " This camera is not in our comparison with Google."
+        return keys.merge(google[columns], on=["day", "time"], how="left"), file_name, note
+    if data_name == "RF-DETR: % of the picture covered":
+        return covered_rows(camera_id, pictures), "traffic_clean.csv", ""
+    if data_name.startswith("RF-DETR"):
+        columns = ["vehicles", "car", "motorcycle", "bus", "truck", "bicycle", "person", "occupancy", "is_dark"]
+        return pd.concat([picture_times, pictures[columns]], axis=1).round(3), "traffic_clean.csv", ""
+    if data_name.startswith("Open-Meteo"):
+        file_name = "weather_hourly.csv" if data_name.endswith("weather") else "air_quality_hourly.csv"
+        table = load_csv(file_name, ["timestamp_hour"])
+        area = cameras.loc[cameras["camera_id"] == camera_id, "grid_id"] if "grid_id" in cameras.columns else []
+        if table is None or len(area) == 0:
+            return None, "", ""
+        rows = table[(table["grid_id"] == area.iloc[0]) & (table["timestamp_hour"] == times.iloc[0].floor("h"))]
+        return rows.drop(columns="grid_id"), file_name, ""
+    file_name, table = {"OpenStreetMap: roads and places": ("osm_features.csv", osm),
+                        "OpenStreetMap: traffic lights": ("camera_signals.csv", camera_signals),
+                        "Camera location": ("cctv_info.csv", load_csv("cctv_info.csv"))}[data_name]
+    if table is None or (table["camera_id"] == camera_id).sum() == 0:
+        return None, "", ""
+    # One wide row, so turn it on its side
+    row = table[table["camera_id"] == camera_id].iloc[0]
+    return pd.DataFrame({"column": row.index, "value": ["" if pd.isna(value) else str(value) for value in row]}), file_name, ""
+
+
+def show_explorer_data(camera_id, pictures):
+    st.markdown("**Data for these pictures**")
+    data_name = st.selectbox("Choose the data", list(EXPLORER_DATA), key="explorer_data")
+    table, file_name, note = explorer_rows(data_name, camera_id, pictures)
+    if table is None or len(table) == 0:
+        st.info("No data for this camera and time.")
+        return
+    percent = {column: st.column_config.NumberColumn(format="%.1f%%") for column in table.columns if column.endswith("(%)")}
+    st.dataframe(table, hide_index=True, width="stretch", column_config=percent)
+    st.caption(f"From {file_name}. {EXPLORER_DATA[data_name]}{note}")
+    st.download_button("Download CSV", table.to_csv(index=False).encode("utf-8-sig"), icon=":material/download:",
+                       file_name=f"camera_{camera_id}_{pictures['timestamp'].iloc[0]:%Y-%m-%d_%H}h_{file_name}", mime="text/csv")
+
+
+def show_camera_map(camera_id):
+    st.markdown("**Where this camera is**")
+    place = cameras[cameras["camera_id"] == camera_id].dropna(subset=["lat", "lon"])
+    if len(place) == 0:
+        st.info("No location for this camera.")
+        return
+    place = place.iloc[0]
+    others = cameras[cameras["camera_id"] != camera_id].dropna(subset=["lat", "lon"])
+    figure = go.Figure([
+        go.Scattermap(lat=others["lat"], lon=others["lon"], mode="markers", marker={"size": 9, "color": GREY},
+                      text=others["camera_name"], hovertemplate="%{text}<extra></extra>"),
+        go.Scattermap(lat=[place["lat"]], lon=[place["lon"]], mode="markers", marker={"size": 20, "color": "#e5484d"},
+                      text=[place["camera_name"]], hovertemplate="<b>%{text}</b><extra></extra>")])
+    figure.update_layout(map={"style": "carto-voyager", "center": {"lat": place["lat"], "lon": place["lon"]}, "zoom": 14.5},
+                         height=320, showlegend=False, margin={"l": 0, "r": 0, "t": 0, "b": 0})
+    st.plotly_chart(figure, width="stretch", key=f"explorer_map_{camera_id}")
+    st.caption(f"Red = this camera, grey = our other cameras. Location: {place['lat']:.5f}, {place['lon']:.5f} (given in cctv_info.csv). "
+               f"[Open in Google Maps](https://www.google.com/maps?q={place['lat']},{place['lon']})")
+
+
+def show_camera_explorer():
+    st.subheader("Camera pictures at a chosen time")
     camera_id = st.selectbox("Choose a camera", all_camera_ids,
                              format_func=lambda c: f"{c} - {camera_names.get(c, '')}", key="explorer_camera")
-    one = hourly_all[hourly_all["camera_id"] == camera_id]
-    one = one[(one["timestamp_hour"].dt.date >= start_date) & (one["timestamp_hour"].dt.date <= end_date)]
-
-    left, right = st.columns([2, 3])
-    with left:
-        sample_shown = False
-        if not is_original_counts and images_all is not None:
-            # A daytime picture from the middle of the week with the chosen detector's boxes
-            saved = camera_boxes(detector, camera_id)
-            daytime = images_all[(images_all["camera_id"] == camera_id) & (images_all["is_dark"] == False)]
-            if saved is not None and len(daytime) > 0:
-                sample_row = daytime.sort_values("timestamp").iloc[len(daytime) // 2]
-                sample_file = find_image_file(sample_row)
-                if sample_file is not None:
-                    sample_boxes = saved[(saved["file_name"] == sample_row["file_name"])
-                                         & (saved["score"] >= round(detector_threshold, 2))]
-                    st.image(draw_saved_boxes(sample_file, sample_boxes), width="stretch",
-                             caption=f"Sample picture with {detector} detections "
-                                     f"(≥ {detector_threshold:.2f}) · {sample_row['timestamp']:%a %d %b %H:%M}")
-                    sample_shown = True
-        if not sample_shown:
-            sample_path = os.path.join(DATA_DIR, "samples", f"{camera_id}.jpg")
-            if os.path.exists(sample_path):
-                st.image(sample_path, caption="Sample image with YOLO detections", width="stretch")
-            else:
-                st.info("No sample image saved for this camera.")
-        city_average = hourly_all[main_metric].mean()
-        camera_average = one[main_metric].mean()
-        st.metric(METRIC_LABELS[main_metric], f"{camera_average:.2f}",
-                  delta=f"{(camera_average / city_average - 1) * 100:+.0f}% vs all cameras")
-        if "cluster_name" in one.columns and len(one) > 0:
-            st.write("Group:", one["cluster_name"].iloc[0])
-        if location_types is not None:
-            camera_location = location_types[location_types["camera_id"] == camera_id]
-            if len(camera_location) > 0:
-                st.write("Location:", f"**{camera_location['location_type'].iloc[0]}**",
-                         f"({camera_location['reason'].iloc[0]})")
-        if osm is not None:
-            camera_osm = osm[osm["camera_id"] == camera_id]
-            if len(camera_osm) > 0:
-                # One row per feature; values are a mix of text and numbers, so show them as text
-                osm_rows = []
-                for column in camera_osm.columns:
-                    if column == "camera_id":
-                        continue
-                    osm_rows.append({"what is around": column, "value": str(camera_osm[column].iloc[0])})
-                if camera_signals is not None:
-                    camera_light = camera_signals[camera_signals["camera_id"] == camera_id]
-                    if len(camera_light) > 0:
-                        osm_rows.append({"what is around": "nearest mapped traffic light (m)",
-                                         "value": f"{camera_light['nearest_signal_m'].iloc[0]:.0f}"})
-                        osm_rows.append({"what is around": "traffic lights within 100 m",
-                                         "value": str(camera_light['signals_within_100m'].iloc[0])})
-                st.dataframe(pd.DataFrame(osm_rows), hide_index=True, width="stretch")
-    with right:
-        camera_profile = one.groupby("hour")[main_metric].mean().reset_index()
-        camera_profile["series"] = "This camera"
-        city_profile = hourly.groupby("hour")[main_metric].mean().reset_index()
-        city_profile["series"] = "All selected cameras"
-        both = pd.concat([camera_profile, city_profile])
-        figure = px.line(both, x="hour", y=main_metric, color="series", markers=True,
-                         title="Daily profile vs city", labels={main_metric: METRIC_LABELS[main_metric]})
-        st.plotly_chart(figure, width="stretch")
-
-        figure = go.Figure()
-        figure.add_trace(go.Scatter(x=one["timestamp_hour"], y=one[main_metric], name=METRIC_LABELS[main_metric]))
-        if "precipitation" in one.columns:
-            figure.add_trace(go.Bar(x=one["timestamp_hour"], y=one["precipitation"], name="Rain (mm)",
-                                    yaxis="y2", opacity=0.4, marker_color="#1f77b4"))
-        figure.update_layout(title="Timeline with rain", legend=dict(orientation="h"),
-                             yaxis2=dict(title="Rain (mm)", overlaying="y", side="right"))
-        st.plotly_chart(figure, width="stretch")
-
-    # --------------------------------------------------------------
-    # Pictures at a chosen time: pick a day, slide through the hours
-    # --------------------------------------------------------------
-    st.divider()
-    st.subheader("Camera pictures at a chosen time")
     camera_images = None
     if images_all is not None:
         camera_images = images_all[images_all["camera_id"] == camera_id]
@@ -1075,21 +1258,41 @@ with tabs[10]:
                 st.write(f"Only one hour with images on this day: {chosen_hour:02d}:00")
         with pick_boxes:
             show_boxes = st.toggle(f"Draw {detector} boxes", value=True, key="picture_boxes",
-                                   help=f"The boxes {detector} found, at the sidebar's confidence threshold "
-                                        f"({detector_threshold:.2f}). Change the detector in the sidebar.")
-        saved_boxes = camera_boxes(detector, camera_id) if show_boxes else None
+                                   help=f"The boxes {detector} found, at the confidence threshold "
+                                        f"({detector_threshold:.2f}).")
+            show_covered = st.toggle("Shade the covered part", value=True, key="picture_covered",
+                                     help="Picture covered = the area of all the vehicle boxes ÷ the area of the picture. "
+                                          "Where boxes overlap, that part counts twice.")
+        saved_boxes = camera_boxes(camera_id) if show_boxes or show_covered else None
 
         hour_images = day_images[day_images["timestamp"].dt.hour == chosen_hour].sort_values("timestamp")
 
         # How busy was this hour compared with the same hour on the other days?
-        usual = camera_images[camera_images["timestamp"].dt.hour == chosen_hour]["vehicles"].mean()
-        this_hour = hour_images["vehicles"].mean()
-        delta = None
-        if usual > 0:
-            delta = f"{(this_hour / usual - 1) * 100:+.0f}% vs this camera's usual {chosen_hour:02d}:00"
-        st.metric(f"Vehicles per image, {chosen_day:%a %d %b} {chosen_hour:02d}:00-{chosen_hour:02d}:59",
-                  f"{this_hour:.1f}", delta=delta)
+        usual_images = camera_images[camera_images["timestamp"].dt.hour == chosen_hour]
+        when = f"{chosen_day:%a %d %b} {chosen_hour:02d}:00-{chosen_hour:02d}:59"
+        for tile, (measure, words, number_format) in zip(st.columns(2), [
+                ("occupancy", "Picture covered by vehicles", ".1%"), ("vehicles", "Vehicles per image", ".1f")]):
+            usual, this_hour = usual_images[measure].mean(), hour_images[measure].mean()
+            delta = None
+            if usual > 0:
+                delta = f"{(this_hour / usual - 1) * 100:+.0f}% vs this camera's usual {chosen_hour:02d}:00"
+            tile.metric(f"{words}, {when}", f"{this_hour:{number_format}}", delta=delta)
 
+        left, right = st.columns([2, 3], gap="large")
+        with left:
+            show_camera_map(camera_id)
+        with right:
+            show_explorer_data(camera_id, hour_images)
+
+        st.markdown("**Pictures**")
+        if find_image_file(hour_images.iloc[0]) is None:
+            # The online copy has no cctv_images folder: show the one example picture saved in Step 1
+            st.info("The 61,319 camera pictures are not online, only on our own computer. "
+                    "The numbers above are for the pictures of this hour.")
+            example = os.path.join(config.SAMPLE_IMAGE_DIR, f"{camera_id}.jpg")
+            if os.path.exists(example):
+                st.image(example, caption="An example picture from this camera", width=480)
+            return
         pictures_per_row = 3
         rows = [hour_images.iloc[i:i + pictures_per_row] for i in range(0, len(hour_images), pictures_per_row)]
         boxes_failed = False
@@ -1097,7 +1300,8 @@ with tabs[10]:
             picture_columns = st.columns(pictures_per_row)
             for column, (_, image_row) in zip(picture_columns, row_images.iterrows()):
                 image_file = find_image_file(image_row)
-                caption = (f"{image_row['timestamp']:%H:%M} · {detector}: {int(image_row['vehicles'])} vehicles "
+                caption = (f"{image_row['timestamp']:%H:%M} · **{image_row['occupancy']:.1%} of the picture covered** · "
+                           f"{detector}: {int(image_row['vehicles'])} vehicles "
                            f"({int(image_row['car'])} cars, {int(image_row['motorcycle'])} motorcycles, "
                            f"{int(image_row['bus'])} buses, {int(image_row['truck'])} trucks)")
                 with column:
@@ -1105,510 +1309,36 @@ with tabs[10]:
                         st.warning(f"{image_row['timestamp']:%H:%M}: image file not found")
                         continue
                     picture = image_file
-                    if show_boxes and saved_boxes is not None:
+                    if saved_boxes is not None:
                         # Same rule as the counts: score >= threshold (rounded like the slider steps)
                         these_boxes = saved_boxes[(saved_boxes["file_name"] == image_row["file_name"])
                                                   & (saved_boxes["score"] >= round(detector_threshold, 2))]
-                        picture = draw_saved_boxes(image_file, these_boxes)
-                    elif show_boxes and detector == "YOLOv8s" and not boxes_failed:
-                        # No saved boxes yet: run YOLO live instead
-                        try:
-                            with st.spinner("Running YOLO..."):
-                                picture = image_with_yolo_boxes(image_file, detector_threshold)
-                        except Exception as error:
-                            boxes_failed = True
-                            st.caption(f"Could not draw YOLO boxes ({error}); showing the plain image.")
-                    elif show_boxes and not boxes_failed:
+                        picture = draw_saved_boxes(image_file, these_boxes, outlines=show_boxes, shade=show_covered)
+                    elif (show_boxes or show_covered) and not boxes_failed:
                         boxes_failed = True
                         st.caption(f"No saved {detector} boxes for this camera; showing the plain image.")
                     st.image(picture, caption=caption, width="stretch")
 
 
 # ==================================================================
-# 12. Intersections vs normal roads
+# Show the tabs. Only the open tab is drawn, so the dashboard stays fast.
 # ==================================================================
-@st.cache_data(show_spinner=False)
-def long_crowded_spells_per_camera(images_table):
-    """
-    Jam rule from the analysis: a snapshot is 'crowded' when its occupancy is in that
-    camera's top 10%; 3+ crowded snapshots in a row (30+ minutes) count as one jam spell.
-    A single crowded snapshot is more likely a red-light queue.
-    """
-    table = images_table.sort_values(["camera_id", "timestamp"]).reset_index(drop=True)
-    top_10_percent = table.groupby("camera_id")["occupancy"].transform(lambda s: s.quantile(0.9))
-    crowded = table["occupancy"] >= top_10_percent
-    gap_minutes = table.groupby("camera_id")["timestamp"].diff().dt.total_seconds() / 60
-    new_spell = (crowded != crowded.groupby(table["camera_id"]).shift()) | (gap_minutes > 15) | gap_minutes.isna()
-    spell_id = new_spell.cumsum()
-    spells = table[crowded].assign(spell_id=spell_id[crowded]).groupby("spell_id").agg(
-        camera_id=("camera_id", "first"), snapshots=("timestamp", "size"))
-    long_spells = spells[spells["snapshots"] >= 3].groupby("camera_id").size()
-    return long_spells.reindex(table["camera_id"].unique(), fill_value=0)
-
-
-@st.cache_data(show_spinner=False)
-def crowded_spells_per_camera(images_table):
-    """Per camera: all crowded spells, single-picture ones (likely a red-light queue) and 30+ minute ones (jams)."""
-    table = images_table.sort_values(["camera_id", "timestamp"]).reset_index(drop=True)
-    top_10_percent = table.groupby("camera_id")["occupancy"].transform(lambda s: s.quantile(0.9))
-    crowded = table["occupancy"] >= top_10_percent
-    gap_minutes = table.groupby("camera_id")["timestamp"].diff().dt.total_seconds() / 60
-    new_spell = (crowded != crowded.groupby(table["camera_id"]).shift()) | (gap_minutes > 15) | gap_minutes.isna()
-    spell_id = new_spell.cumsum()
-    spells = table[crowded].assign(spell_id=spell_id[crowded]).groupby("spell_id").agg(
-        camera_id=("camera_id", "first"), snapshots=("timestamp", "size"))
-    per_camera = spells.groupby("camera_id")["snapshots"].agg(
-        spells="size", short=lambda v: int((v == 1).sum()), long=lambda v: int((v >= 3).sum()))
-    per_camera["long_share"] = per_camera["long"] / per_camera["spells"]
-    return per_camera.reset_index()
-
-
-with tabs[11]:
-    st.subheader("Cameras at intersections vs on normal roads")
-    if "location_type" not in hourly.columns:
-        st.info("Run `python camera_location_type.py` to split the cameras into intersections and normal roads.")
-    else:
-        st.caption(
-            "**Intersection**: the camera name says แยก / ทางแยก / จุดตัด / วงเวียน / Intersection "
-            "(plus 3 cameras checked by hand). **Normal road**: footbridges, in front of buildings, along a road "
-            "or at a side-street entrance. Made by `camera_location_type.py`; the sidebar filters apply."
-        )
-        type_order = [t for t in ["Intersection", "Normal road"] if t in hourly["location_type"].unique()]
-        type_colours = {"Intersection": "#d62728", "Normal road": "#1f77b4", "Unknown": "#999999"}
-
-        per_type = hourly.groupby("location_type").agg(
-            cameras=("camera_id", "nunique"), vehicles=("vehicles", "mean"), occupancy=("occupancy", "mean"),
-            person=("person", "mean"), motorcycle=("motorcycle", "mean"),
-        )
-        metric_columns = st.columns(max(len(type_order), 1))
-        for column, location_type in zip(metric_columns, type_order):
-            row = per_type.loc[location_type]
-            with column:
-                st.markdown(f"#### {location_type} · {int(row['cameras'])} cameras")
-                a, b, c = st.columns(3)
-                a.metric("Vehicles / image", f"{row['vehicles']:.1f}")
-                b.metric("Road occupancy", f"{row['occupancy']:.1%}")
-                c.metric("People / image", f"{row['person']:.2f}")
-
-        left, right = st.columns(2)
-        with left:
-            profile = hourly.groupby(["location_type", "hour"])[main_metric].mean().reset_index()
-            figure = px.line(profile, x="hour", y=main_metric, color="location_type", markers=True,
-                             color_discrete_map=type_colours, category_orders={"location_type": type_order},
-                             title="Daily profile", labels={main_metric: METRIC_LABELS[main_metric], "location_type": ""})
-            st.plotly_chart(figure, width="stretch")
-
-            day_kind = hourly.assign(day=np.where(hourly["is_weekend"], "Weekend", "Weekday"))
-            by_day = day_kind.groupby(["location_type", "day"])[main_metric].mean().reset_index()
-            figure = px.bar(by_day, x="day", y=main_metric, color="location_type", barmode="group",
-                            color_discrete_map=type_colours, category_orders={"location_type": type_order},
-                            title="Weekday vs weekend", labels={main_metric: METRIC_LABELS[main_metric], "location_type": "", "day": ""})
-            st.plotly_chart(figure, width="stretch")
-        with right:
-            mix = hourly.groupby("location_type")[VEHICLE_TYPES].mean()
-            mix = mix.div(mix.sum(axis=1), axis=0).reset_index().melt(
-                id_vars="location_type", var_name="vehicle type", value_name="share")
-            figure = px.bar(mix, x="location_type", y="share", color="vehicle type", title="Vehicle mix",
-                            category_orders={"location_type": type_order}, labels={"location_type": ""})
-            figure.update_yaxes(tickformat=".0%")
-            st.plotly_chart(figure, width="stretch")
-
-            if images_all is not None:
-                spells = long_crowded_spells_per_camera(images_all[["camera_id", "timestamp", "occupancy"]])
-                spells = spells.rename("jam_spells").reset_index().rename(columns={"index": "camera_id"})
-                spells = spells[spells["camera_id"].isin(hourly["camera_id"].unique())]
-                spells["location_type"] = spells["camera_id"].map(location_by_camera).fillna("Unknown")
-                spells["camera"] = spells["camera_id"] + " - " + spells["camera_id"].map(camera_names).fillna("")
-                figure = px.box(spells, x="location_type", y="jam_spells", points="all", color="location_type",
-                                color_discrete_map=type_colours, category_orders={"location_type": type_order},
-                                hover_name="camera",
-                                title="Jams per camera over the week (crowded for 30+ minutes)",
-                                labels={"jam_spells": "Jam spells", "location_type": ""})
-                figure.update_layout(showlegend=False)
-                st.plotly_chart(figure, width="stretch")
-                average_spells = spells.groupby("location_type")["jam_spells"].mean()
-                st.caption("Average jam spells per camera: " + ", ".join(
-                    f"{name} {value:.1f}" for name, value in average_spells.reindex(type_order).items()))
-
-        per_camera = camera_summary(hourly)
-        per_camera["location_type"] = per_camera["camera_id"].map(location_by_camera).fillna("Unknown")
-        per_camera = per_camera.dropna(subset=["lat", "lon"])
-        figure = scatter_map(per_camera, lat="lat", lon="lon", color="location_type", size="vehicles",
-                             hover_name="camera_name", hover_data={"camera_id": True, "vehicles": ":.1f"},
-                             color_discrete_map=type_colours, title="Where they are (size = vehicles per image)")
-        st.plotly_chart(figure, width="stretch")
-
-        # ---------------- Traffic lights: queues or jams? ----------------
-        if camera_signals is not None and images_all is not None:
-            from scipy import stats as scipy_stats
-
-            st.divider()
-            st.subheader("Traffic lights: queues or jams?")
-            st.caption(
-                "A red light makes a queue that clears within minutes; a jam stays. Pictures are 10 minutes apart, so "
-                "a crowded spell of one picture is probably a queue and one of 3+ pictures (30+ minutes) a jam "
-                "(crowded = this camera's top 10% road occupancy). Traffic lights come from OpenStreetMap (Step 2.6), "
-                f"which is incomplete in Bangkok: {int(camera_signals['has_signal_nearby'].sum())} of 100 cameras have "
-                "a mapped light within 100 m, so 'no light mapped' does not prove there is no light."
-            )
-            spells_table = crowded_spells_per_camera(images_all[["camera_id", "timestamp", "occupancy"]])
-            spells_table = spells_table.merge(camera_signals, on="camera_id", how="left")
-            spells_table["location_type"] = spells_table["camera_id"].map(location_by_camera).fillna("Unknown")
-            spells_table = spells_table[spells_table["camera_id"].isin(hourly["camera_id"].unique())]
-            spells_table["group"] = np.where(
-                spells_table["location_type"] != "Intersection", "Normal road",
-                np.where(spells_table["has_signal_nearby"] == True, "Intersection, light mapped",
-                         "Intersection, no light mapped"))
-            group_order = ["Intersection, light mapped", "Intersection, no light mapped", "Normal road"]
-
-            left, right = st.columns(2)
-            with left:
-                by_group = spells_table.groupby("group").agg(
-                    cameras=("camera_id", "size"), long_share=("long_share", "mean"), short=("short", "mean")
-                ).reindex(group_order).dropna(how="all").reset_index()
-                figure = px.bar(by_group, x="group", y="long_share", text="cameras",
-                                title="Share of crowded spells that last 30+ minutes",
-                                labels={"long_share": "Share of crowded spells", "group": ""},
-                                color="group", color_discrete_sequence=["#26a69a", "#d62728", "#1f77b4"])
-                figure.update_traces(texttemplate="%{text} cameras", textposition="outside")
-                figure.update_yaxes(tickformat=".0%")
-                figure.update_layout(showlegend=False)
-                st.plotly_chart(figure, width="stretch")
-
-                tests = []
-                with_light = spells_table[spells_table["has_signal_nearby"] == True]["long_share"].dropna()
-                without_light = spells_table[spells_table["has_signal_nearby"] != True]["long_share"].dropna()
-                junctions = spells_table[spells_table["location_type"] == "Intersection"]
-                junction_light = junctions[junctions["has_signal_nearby"] == True]["long_share"].dropna()
-                junction_none = junctions[junctions["has_signal_nearby"] != True]["long_share"].dropna()
-                for name, a, b in [("All cameras: light mapped vs not", with_light, without_light),
-                                   ("Intersections only: light mapped vs not", junction_light, junction_none)]:
-                    if len(a) >= 3 and len(b) >= 3:
-                        p_value = scipy_stats.mannwhitneyu(a, b, alternative="two-sided").pvalue
-                        tests.append(f"{name}: {a.mean():.1%} vs {b.mean():.1%} of spells last 30+ min "
-                                     f"(Mann-Whitney p = {p_value:.3f}{', significant' if p_value < 0.05 else ', not significant'})")
-                for line in tests:
-                    st.markdown(f"- {line}")
-            with right:
-                if traffic_signals is not None:
-                    lights = traffic_signals.assign(kind="Traffic light (OpenStreetMap)", size=1.0, label="traffic light")
-                    camera_points = cameras.copy() if cameras is not None else None
-                    if camera_points is not None:
-                        camera_points["camera_id"] = camera_points["camera_id"].astype(str)
-                        camera_points = camera_points.merge(camera_signals, on="camera_id", how="left")
-                        camera_points["kind"] = np.where(camera_points["has_signal_nearby"] == True,
-                                                         "Camera with a light within 100 m", "Camera, no light mapped")
-                        camera_points["size"] = 6.0
-                        camera_points["label"] = camera_points["camera_id"] + " - " + \
-                            camera_points["camera_id"].map(camera_names).fillna("")
-                        points = pd.concat([lights[["lat", "lon", "kind", "size", "label"]],
-                                            camera_points[["lat", "lon", "kind", "size", "label"]]], ignore_index=True)
-                        figure = scatter_map(points.dropna(subset=["lat", "lon"]), lat="lat", lon="lon", color="kind",
-                                             size="size", size_max=9, hover_name="label",
-                                             color_discrete_map={"Traffic light (OpenStreetMap)": "#9e9e9e",
-                                                                 "Camera with a light within 100 m": "#26a69a",
-                                                                 "Camera, no light mapped": "#d62728"},
-                                             title=f"{len(traffic_signals)} mapped traffic lights and the 100 cameras")
-                        st.plotly_chart(figure, width="stretch")
-
-        with st.expander("Which camera is which, and why"):
-            table = location_types.copy()
-            table["camera_name"] = table["camera_id"].map(camera_names)
-            st.dataframe(table[["camera_id", "camera_name", "location_type", "reason", "osm_main_road_names"]],
-                         hide_index=True, width="stretch")
-
-
-# ==================================================================
-# 13. YOLO vs RF-DETR (made by compare_detectors.py)
-# ==================================================================
-DETECTOR_NAMES = ["YOLOv8s", "RF-DETR 2XLarge"]
-DETECTOR_COLOURS = {"YOLOv8s": "#1f77b4", "RF-DETR 2XLarge": "#d62728"}
-CLASS_COLOURS = {"car": "#4fc3f7", "motorcycle": "#ffb300", "bus": "#ab47bc", "truck": "#ef5350",
-                 "bicycle": "#9ccc65", "person": "#ffffff", "traffic_light": "#26a69a"}
-COMPARE_CLASSES = ["car", "motorcycle", "bus", "truck", "bicycle", "person", "traffic_light"]
-
-
-@st.cache_data(show_spinner=False)
-def load_detector_comparison(file_stamp):
-    sample = pd.read_csv(os.path.join(COMPARE_DIR, "sample_images.csv"), dtype={"camera_id": str},
-                         parse_dates=["timestamp"])
-    boxes = pd.read_csv(os.path.join(COMPARE_DIR, "boxes.csv"))
-    done = pd.read_csv(os.path.join(COMPARE_DIR, "images_done.csv"))
-    speed = None
-    speed_path = os.path.join(COMPARE_DIR, "speed_benchmark.csv")
-    if os.path.exists(speed_path):
-        speed = pd.read_csv(speed_path)
-    return sample, boxes, done, speed
-
-
-def box_iou(a, b):
-    """IoU between every box in a (N x 4) and every box in b (M x 4)."""
-    x0 = np.maximum(a[:, None, 0], b[None, :, 0])
-    y0 = np.maximum(a[:, None, 1], b[None, :, 1])
-    x1 = np.minimum(a[:, None, 2], b[None, :, 2])
-    y1 = np.minimum(a[:, None, 3], b[None, :, 3])
-    inter = np.clip(x1 - x0, 0, None) * np.clip(y1 - y0, 0, None)
-    area_a = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
-    area_b = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
-    return inter / (area_a[:, None] + area_b[None, :] - inter + 1e-9)
-
-
-@st.cache_data(show_spinner=False)
-def box_agreement(kept_boxes, iou_min=0.5):
-    """Per class: boxes both models found (same class, IoU >= 0.5), found only by YOLO, only by RF-DETR."""
-    rows = []
-    for (file_name, class_name), group in kept_boxes.groupby(["file_name", "class_name"]):
-        a = group[group["model"] == "YOLOv8s"][["x0", "y0", "x1", "y1"]].to_numpy(float)
-        b = group[group["model"] == "RF-DETR 2XLarge"][["x0", "y0", "x1", "y1"]].to_numpy(float)
-        both = 0
-        if len(a) > 0 and len(b) > 0:
-            iou = box_iou(a, b)
-            pairs = sorted(((iou[i, j], i, j) for i, j in zip(*np.where(iou >= iou_min))), reverse=True)
-            used_a, used_b = set(), set()
-            for _, i, j in pairs:
-                if i not in used_a and j not in used_b:
-                    used_a.add(i)
-                    used_b.add(j)
-                    both += 1
-        rows.append({"class_name": class_name, "both": both, "only YOLOv8s": len(a) - both,
-                     "only RF-DETR 2XLarge": len(b) - both})
-    if not rows:
-        return pd.DataFrame(columns=["class_name", "both", "only YOLOv8s", "only RF-DETR 2XLarge"])
-    return pd.DataFrame(rows).groupby("class_name").sum().reset_index()
-
-
-def draw_detections(image_file, image_boxes, scale=2):
-    return draw_saved_boxes(image_file, image_boxes, scale)
-
-
-def headline_insights(table):
-    """The dashboard's main findings, recomputed from one detector's counts."""
-    by_hour = table.groupby("hour")["vehicles"].mean()
-    by_day_kind = table.groupby("is_weekend")["vehicles"].mean()
-    by_place = table.groupby("location_type")["vehicles"].mean()
-    totals = table[VEHICLE_TYPES].sum()
-    result = {
-        "Vehicles per picture": f"{table['vehicles'].mean():.2f}",
-        "Road occupancy": f"{table['occupancy'].mean():.1%}",
-        "Busiest hour": f"{int(by_hour.idxmax()):02d}:00",
-        "Quietest hour": f"{int(by_hour.idxmin()):02d}:00",
-        "Weekend vs weekday": (f"{by_day_kind[True] / by_day_kind[False] - 1:+.0%}"
-                               if True in by_day_kind.index and False in by_day_kind.index else "–"),
-        "Car share of vehicles": f"{totals['car'] / totals.sum():.0%}",
-        "Motorcycle share of vehicles": f"{totals['motorcycle'] / totals.sum():.0%}",
-        "Bus + truck share of vehicles": f"{(totals['bus'] + totals['truck']) / totals.sum():.0%}",
-        "People per picture": f"{table['person'].mean():.2f}",
-        "Intersection ÷ normal road (vehicles)": (f"{by_place['Intersection'] / by_place['Normal road']:.2f}×"
-                                                   if {"Intersection", "Normal road"} <= set(by_place.index) else "–"),
-    }
-    return result
-
-
-with tabs[12]:
-    st.subheader("YOLOv8s vs RF-DETR 2XLarge on the same pictures")
-    needed = [os.path.join(COMPARE_DIR, name) for name in ["sample_images.csv", "boxes.csv", "images_done.csv"]]
-    if not all(os.path.exists(p) for p in needed):
-        st.info("Run `python compare_detectors.py` to detect objects in the comparison sample with both models.")
-    else:
-        stamp = tuple(os.path.getmtime(p) for p in needed if os.path.exists(p))
-        sample, all_boxes, done, speed = load_detector_comparison(stamp)
-        done_by_model = done.groupby("model")["file_name"].apply(set)
-        both_done = set.intersection(*[done_by_model.get(m, set()) for m in DETECTOR_NAMES])
-
-        st.caption(
-            f"Sample: the picture closest to half past each hour, for every camera, on Wed 26 Aug and Sun 30 Aug "
-            f"({len(sample):,} pictures). Both models are pretrained on COCO, so the same 7 object types are compared. "
-            f"RF-DETR 2XLarge is Roboflow's Platform-Model-License model. "
-            f"Done so far: YOLOv8s {len(done_by_model.get('YOLOv8s', set())):,}, "
-            f"RF-DETR 2XLarge {len(done_by_model.get('RF-DETR 2XLarge', set())):,} pictures; "
-            f"compared below: **{len(both_done):,}** pictures that both models have processed."
-        )
-
-        threshold_left, threshold_right = st.columns(2)
-        yolo_threshold = threshold_left.slider("YOLOv8s confidence threshold", 0.10, 0.90, 0.25, 0.05,
-                                               help="0.25 is what Step 1 used for the whole dashboard.")
-        rfdetr_threshold = threshold_right.slider("RF-DETR 2XLarge confidence threshold", 0.10, 0.90, 0.50, 0.05,
-                                                  help="0.5 is RF-DETR's usual default.")
-
-        # ---------------- The whole week: every usable picture ----------------
-        yolo_stamp, rfdetr_stamp = count_file_stamp("YOLOv8s"), count_file_stamp("RF-DETR 2XLarge")
-        if images is not None and yolo_stamp is not None and rfdetr_stamp is not None:
-            st.markdown("#### The whole week: all pictures")
-            picture_info = images[["file_name", "camera_id", "timestamp", "hour", "is_weekend", "location_type"]]
-            yolo_week = picture_info.merge(per_picture_counts("YOLOv8s", yolo_threshold, yolo_stamp),
-                                           on="file_name").assign(model="YOLOv8s")
-            rf_week = picture_info.merge(per_picture_counts("RF-DETR 2XLarge", rfdetr_threshold, rfdetr_stamp),
-                                         on="file_name").assign(model="RF-DETR 2XLarge")
-            st.caption(
-                f"Both detectors ran on all {len(images_all):,} usable pictures ({len(yolo_week):,} match the sidebar "
-                f"filters), each using the threshold slider above. This section ignores the sidebar's detector choice. "
-                f"RF-DETR ran on the RX 9070 XT, mostly in float16 (checked against float32: same counts in 90 of 96 "
-                f"pictures, at most 1 object different)."
-            )
-            if len(yolo_week) > 0 and len(rf_week) > 0:
-                both_week = pd.concat([yolo_week, rf_week], ignore_index=True)
-
-                insight_rows = pd.DataFrame({
-                    f"YOLOv8s (≥ {yolo_threshold:.2f})": headline_insights(yolo_week),
-                    f"RF-DETR 2XLarge (≥ {rfdetr_threshold:.2f})": headline_insights(rf_week),
-                })
-                insight_rows.index.name = "Finding"
-                st.markdown("**Do the dashboard's findings change with a different detector?**")
-                st.dataframe(insight_rows.reset_index(), hide_index=True, width="stretch")
-
-                left, right = st.columns(2)
-                with left:
-                    profile = both_week.groupby(["model", "hour"])["vehicles"].mean().reset_index()
-                    figure = px.line(profile, x="hour", y="vehicles", color="model", markers=True,
-                                     color_discrete_map=DETECTOR_COLOURS, title="Daily profile (all pictures)",
-                                     labels={"vehicles": "Vehicles per picture"})
-                    st.plotly_chart(figure, width="stretch")
-
-                    mix = both_week.groupby("model")[VEHICLE_TYPES].sum()
-                    mix = mix.div(mix.sum(axis=1), axis=0).reset_index().melt(
-                        id_vars="model", var_name="vehicle type", value_name="share")
-                    figure = px.bar(mix, x="model", y="share", color="vehicle type", title="Vehicle mix",
-                                    category_orders={"model": DETECTOR_NAMES}, labels={"model": ""})
-                    figure.update_yaxes(tickformat=".0%")
-                    st.plotly_chart(figure, width="stretch")
-                with right:
-                    timeline = both_week.assign(hour_start=both_week["timestamp"].dt.floor("h")).groupby(
-                        ["model", "hour_start"])["vehicles"].mean().reset_index()
-                    figure = px.line(timeline, x="hour_start", y="vehicles", color="model",
-                                     color_discrete_map=DETECTOR_COLOURS, title="Across the week (all cameras)",
-                                     labels={"vehicles": "Vehicles per picture", "hour_start": ""})
-                    st.plotly_chart(figure, width="stretch")
-
-                    per_camera_models = both_week.groupby(["camera_id", "model"])["vehicles"].mean().unstack()
-                    per_camera_models = per_camera_models.reset_index()
-                    per_camera_models["location_type"] = per_camera_models["camera_id"].map(location_by_camera).fillna("Unknown")
-                    per_camera_models["camera"] = (per_camera_models["camera_id"] + " - "
-                                                   + per_camera_models["camera_id"].map(camera_names).fillna(""))
-                    rank_agreement = per_camera_models["YOLOv8s"].corr(per_camera_models["RF-DETR 2XLarge"],
-                                                                       method="spearman")
-                    figure = px.scatter(per_camera_models, x="YOLOv8s", y="RF-DETR 2XLarge", color="location_type",
-                                        hover_name="camera",
-                                        title=f"Each camera's average (rank agreement {rank_agreement:.2f})",
-                                        labels={"YOLOv8s": "YOLOv8s vehicles per picture",
-                                                "RF-DETR 2XLarge": "RF-DETR vehicles per picture"})
-                    top = per_camera_models[["YOLOv8s", "RF-DETR 2XLarge"]].max().max()
-                    figure.add_trace(go.Scatter(x=[0, top], y=[0, top], mode="lines", name="same count",
-                                                line=dict(dash="dash", color="grey")))
-                    st.plotly_chart(figure, width="stretch")
-            st.divider()
-
-        st.markdown("#### Box by box: the 3,084-picture sample")
-        compared = sample[sample["file_name"].isin(both_done)].copy()
-        compared["location_type"] = compared["camera_id"].map(location_by_camera).fillna("Unknown")
-        if len(selected_cameras) > 0:
-            compared = compared[compared["camera_id"].isin(selected_cameras)]
-        if len(location_options) > 0:
-            compared = compared[compared["location_type"].isin(selected_locations)]
-
-        if len(compared) == 0:
-            st.warning("No pictures processed by both models yet (or none match the sidebar filters).")
-        else:
-            thresholds = {"YOLOv8s": yolo_threshold, "RF-DETR 2XLarge": rfdetr_threshold}
-            kept = all_boxes[all_boxes["file_name"].isin(compared["file_name"])]
-            kept = kept[kept["score"] >= kept["model"].map(thresholds)]
-
-            counts = kept.groupby(["file_name", "model", "class_name"]).size().unstack("class_name", fill_value=0)
-            counts = counts.reindex(columns=COMPARE_CLASSES, fill_value=0)
-            index = pd.MultiIndex.from_product([compared["file_name"], DETECTOR_NAMES], names=["file_name", "model"])
-            counts = counts.reindex(index, fill_value=0).reset_index()
-            counts["vehicles"] = counts[VEHICLE_TYPES].sum(axis=1)
-            counts = counts.merge(compared[["file_name", "camera_id", "hour", "date", "is_dark", "location_type"]],
-                                  on="file_name")
-
-            # Headline numbers
-            per_model = counts.groupby("model")[["vehicles"] + COMPARE_CLASSES].mean().reindex(DETECTOR_NAMES)
-            metric_columns = st.columns(5)
-            yolo_row, rf_row = per_model.loc["YOLOv8s"], per_model.loc["RF-DETR 2XLarge"]
-            for column, (label, key) in zip(metric_columns, [("Vehicles / picture", "vehicles"), ("Cars", "car"),
-                                                             ("Motorcycles", "motorcycle"), ("Buses + trucks", None),
-                                                             ("People", "person")]):
-                if key is None:
-                    yolo_value = yolo_row["bus"] + yolo_row["truck"]
-                    rf_value = rf_row["bus"] + rf_row["truck"]
-                else:
-                    yolo_value, rf_value = yolo_row[key], rf_row[key]
-                change = f"{(rf_value / yolo_value - 1) * 100:+.0f}% RF-DETR vs YOLO" if yolo_value > 0 else None
-                column.metric(label, f"YOLO {yolo_value:.2f} · RF {rf_value:.2f}", delta=change, delta_color="off")
-
-            left, right = st.columns(2)
-            with left:
-                per_class = per_model[COMPARE_CLASSES].T.reset_index().melt(
-                    id_vars="index", var_name="model", value_name="per picture")
-                figure = px.bar(per_class, x="index", y="per picture", color="model", barmode="group",
-                                color_discrete_map=DETECTOR_COLOURS, title="Objects found per picture, by type",
-                                labels={"index": ""})
-                st.plotly_chart(figure, width="stretch")
-
-                by_hour = counts.groupby(["model", "hour"])["vehicles"].mean().reset_index()
-                figure = px.line(by_hour, x="hour", y="vehicles", color="model", markers=True,
-                                 color_discrete_map=DETECTOR_COLOURS, title="Vehicles per picture through the day",
-                                 labels={"vehicles": "Vehicles per picture"})
-                st.plotly_chart(figure, width="stretch")
-            with right:
-                wide = counts.pivot_table(index="file_name", columns="model", values="vehicles").reset_index()
-                wide = wide.merge(compared[["file_name", "camera_id", "location_type"]], on="file_name")
-                correlation = wide["YOLOv8s"].corr(wide["RF-DETR 2XLarge"])
-                figure = px.scatter(wide, x="YOLOv8s", y="RF-DETR 2XLarge", color="location_type", opacity=0.5,
-                                    hover_data=["camera_id"],
-                                    title=f"Vehicles in each picture (correlation {correlation:.2f})")
-                top = max(wide["YOLOv8s"].max(), wide["RF-DETR 2XLarge"].max())
-                figure.add_trace(go.Scatter(x=[0, top], y=[0, top], mode="lines", name="same count",
-                                            line=dict(dash="dash", color="grey")))
-                st.plotly_chart(figure, width="stretch")
-
-                by_place = counts.groupby(["model", "location_type"])["vehicles"].mean().reset_index()
-                figure = px.bar(by_place, x="location_type", y="vehicles", color="model", barmode="group",
-                                color_discrete_map=DETECTOR_COLOURS, title="Intersections vs normal roads",
-                                labels={"vehicles": "Vehicles per picture", "location_type": ""})
-                st.plotly_chart(figure, width="stretch")
-
-            st.markdown("##### Do the two models find the same objects?")
-            agreement = box_agreement(kept)
-            agreement = agreement.set_index("class_name").reindex(COMPARE_CLASSES).dropna().reset_index()
-            if len(agreement) > 0:
-                agreement["agreement"] = agreement["both"] / agreement[
-                    ["both", "only YOLOv8s", "only RF-DETR 2XLarge"]].sum(axis=1).replace(0, np.nan)
-                long = agreement.melt(id_vars="class_name", value_vars=["both", "only YOLOv8s", "only RF-DETR 2XLarge"],
-                                      var_name="found by", value_name="boxes")
-                figure = px.bar(long, x="class_name", y="boxes", color="found by",
-                                color_discrete_map={"both": "#7f7f7f", "only YOLOv8s": DETECTOR_COLOURS["YOLOv8s"],
-                                                    "only RF-DETR 2XLarge": DETECTOR_COLOURS["RF-DETR 2XLarge"]},
-                                title="Matched boxes (same type, overlap IoU ≥ 0.5)", labels={"class_name": ""})
-                st.plotly_chart(figure, width="stretch")
-                st.caption("Agreement = matched / all boxes: " + ", ".join(
-                    f"{row.class_name} {row.agreement:.0%}" for row in agreement.itertuples() if pd.notna(row.agreement)))
-
-            # Side-by-side pictures
-            st.markdown("##### Compare the boxes on one picture")
-            pick_camera, pick_day, pick_hour = st.columns([3, 2, 4])
-            camera_choices = sorted(compared["camera_id"].unique())
-            chosen_camera = pick_camera.selectbox("Camera", camera_choices, key="compare_camera",
-                                                  format_func=lambda c: f"{c} - {camera_names.get(c, '')}")
-            camera_rows = compared[compared["camera_id"] == chosen_camera]
-            chosen_date = pick_day.selectbox("Day", sorted(camera_rows["date"].unique()), key="compare_day")
-            day_rows = camera_rows[camera_rows["date"] == chosen_date].sort_values("timestamp")
-            hours = sorted(int(h) for h in day_rows["hour"].unique())
-            if len(hours) > 1:
-                chosen_hour = pick_hour.select_slider("Hour", options=hours, value=min(hours, key=lambda h: abs(h - 17)),
-                                                      format_func=lambda h: f"{h:02d}:00",
-                                                      key=f"compare_hour_{chosen_camera}_{chosen_date}")
-            else:
-                chosen_hour = hours[0]
-            picture_row = day_rows[day_rows["hour"] == chosen_hour].iloc[0]
-            picture_columns = st.columns(2)
-            for column, model_name in zip(picture_columns, DETECTOR_NAMES):
-                image_boxes = kept[(kept["file_name"] == picture_row["file_name"]) & (kept["model"] == model_name)]
-                vehicle_count = int(image_boxes["class_name"].isin(VEHICLE_TYPES).sum())
-                with column:
-                    if os.path.exists(picture_row["image_file"]):
-                        st.image(draw_detections(picture_row["image_file"], image_boxes), width="stretch",
-                                 caption=f"{model_name} (threshold {thresholds[model_name]:.2f}): "
-                                         f"{vehicle_count} vehicles, {len(image_boxes)} objects · "
-                                         f"{picture_row['timestamp']:%a %d %b %H:%M}")
-                    else:
-                        st.warning("Image file not found on this computer.")
+TABS = {
+    "Summary": show_answer, "Cameras vs Google": show_cameras_vs_google, "External data": show_external_data, "Traffic": show_traffic,
+    "Weather & air": show_weather, "Roads & places": show_roads, "Prediction": show_prediction, "Our data": show_data,
+    "Camera groups": show_camera_groups, "Anomalies": show_anomalies, "Camera explorer": show_camera_explorer,
+}
+if not config.SHORT_SUMMARY:
+    del TABS["External data"]      # the long Summary already has it
+# The Summary is the main page. These tabs support one of its sections.
+SUPPORTS = {} if config.SHORT_SUMMARY else {
+    "Cameras vs Google": "2. Main Result", "Traffic": "2. Main Result", "Weather & air": "3.1 Rain and 3.6 Air quality",
+    "Roads & places": "3.4 Traffic lights and 3.5 Nearby places", "Prediction": "3.7 All factors together",
+}
+tab_names = [name for name in TABS if name not in config.HIDDEN_TABS]
+for name, tab in zip(tab_names, st.tabs(tab_names, key="tab", on_change="rerun")):
+    if tab.open:
+        with tab:
+            if name in SUPPORTS:
+                st.caption(f"Supporting detail for the Summary: {SUPPORTS[name]}")
+            TABS[name]()

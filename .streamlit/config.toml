@@ -1,0 +1,8 @@
+# Hides the developer buttons (Deploy and pop-ups). Delete this file to get them back.
+[client]
+toolbarMode = "viewer"
+
+# Always dark, with a blue accent. Delete this part to follow the computer's own setting again.
+[theme]
+base = "dark"
+primaryColor = "#257de0"

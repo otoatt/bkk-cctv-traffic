@@ -1,9 +1,24 @@
 # Bangkok CCTV Traffic Analysis
 2190513 Data Science (ICE) · 2026/1 project
 
-We turn about 62,000 raw images from 100 BMA traffic cameras into structured data with YOLO,
+We turn about 62,000 raw images from 100 BMA traffic cameras into structured data with RF-DETR,
 join them with weather, air quality, holidays and OpenStreetMap data we collected ourselves,
 analyse when, where and why Bangkok roads get busy, and show the results in a Streamlit dashboard.
+
+## Topic
+
+**How well do traffic cameras show Bangkok's normal traffic pattern?**
+
+We compare RF-DETR's results (confidence 0.25) from the pictures (25-31 August 2026) with Google Maps' typical traffic, for main
+roads (the camera's own road) and intersections (all roads within 75 m) separately. `analyse_by_type.py` does the
+comparison. The match is a correlation over the hours of the week (1 = perfect):
+
+| | Main roads (48 cameras) | Intersections (50 cameras) |
+|---|---|---|
+| How full the picture is | 0.75 | 0.60 |
+| Number of vehicles | 0.38 | 0.42 |
+
+Google shows a typical week, so this does not test whether the cameras spot a jam on a certain day.
 
 ## Project components
 
@@ -12,8 +27,8 @@ analyse when, where and why Bangkok roads get busy, and show the results in a St
 | 1. Data engineering | `step1_data_engineering` | Image inventory, timestamp parsing (file name → EXIF → file date), camera location lookup, quality measures (brightness, contrast, sharpness, colourfulness, perceptual hash), flags for corrupt / blank / frozen / offline-placeholder / duplicate / dark images, YOLOv8 detection with resume, traffic-light colour, clean table with time features |
 | Web scraping (required) | `step2_web_scraping` | 5 sources: Open-Meteo weather API, Open-Meteo air-quality API, Air4Thai measured PM2.5 API, timeanddate.com holidays (BeautifulSoup HTML scraping), OpenStreetMap Overpass API |
 | 2. Data science | `step3_data_science` | Hourly camera table, rain effect vs a camera×hour baseline (Mann-Whitney test), traffic→PM2.5 lag correlation with the daily cycle removed, KMeans on daily traffic shape (k by silhouette), Baseline vs Linear Regression vs Decision Tree vs Random Forest vs Gradient Boosting with a time-based split, robust-z anomaly detection, auto-written insights |
-| 3. Visualization | `app.py` | 11-tab Streamlit dashboard with sidebar filters |
-| 4. Insights | Dashboard "Overview" tab + `data/analysis_summary.json` | Generated from the real numbers each time Step 3 runs |
+| 3. Visualization | `app.py` | 7-tab Streamlit dashboard with sidebar filters; the Summary tab is the main page (`answer_tab.py`; its external-data section uses `analyse_external.py`) and the other tabs support it |
+| 4. Insights | Dashboard "Summary" tab, the "In short" box of every other tab, and `data/analysis_summary.json` | Generated from the real numbers each time Step 3 runs |
 
 ## Files
 
@@ -24,9 +39,10 @@ bkk_cctv_project/
 ├── step2_web_scraping.py/.ipynb
 ├── step3_data_science.py/.ipynb
 ├── app.py                        ← streamlit run app.py
-├── config.py                     ← paths and thresholds
+├── config.py                     ← paths, thresholds and dashboard settings
 ├── make_demo_data.py             ← fake data with the same columns, for testing the dashboard
-├── requirements.txt
+├── requirements.txt              ← only what the dashboard needs (Streamlit Community Cloud uses it)
+├── requirements-pipeline.txt     ← everything for re-running the steps
 ├── data/                         ← real outputs appear here
 └── data_demo/                    ← demo outputs (dashboard uses these until data/ is filled)
 ```
@@ -39,21 +55,23 @@ The `.py` and `.ipynb` versions of each step contain the same code. Use whicheve
 2. Upload this folder to *My Drive* as `bkk_cctv_project`.
 3. Open `run_in_colab.ipynb` in Colab, choose a **T4 GPU** runtime, and run the cells in order.
    - Step 1 takes about an hour for 62k images. It saves progress, so if Colab disconnects, just run it again.
-   - If Step 1 cannot find a camera location file in the dataset, fill in `lat` / `lon` in `data/cameras.csv` before Step 2.
+   - The camera locations were given with the pictures (`data/cctv_info.csv`); `camera_locations.py` turns them into `data/cameras.csv` before Step 2.
 4. The last cell opens the dashboard through ngrok, the same way as the course's `streamlit_runner.ipynb`.
 
 To view the dashboard on your own computer: `pip install -r requirements.txt` then `streamlit run app.py`.
+To re-run the steps: `pip install -r requirements-pipeline.txt`.
 
 ## This repository: what is included
 
-The repository holds the code and the result files the dashboard needs, so `streamlit run app.py` opens
-with the real numbers. Left out (see `.gitignore`) because they are too big, private or licensed:
+The repository holds the code and only the data files the dashboard reads (the list is in `.gitignore`), so
+`streamlit run app.py` opens with the real numbers, also on Streamlit Community Cloud. Left out:
 
 | Left out | Why | How to get it back |
 |---|---|---|
-| `cctv_images/` (61,319 pictures) | course dataset; shows real people and number plates | put the dataset folder here; Camera explorer pictures need it |
+| `cctv_images/` (61,319 pictures) | course dataset; shows real people and number plates | put the dataset folder here; without it the Camera explorer shows one example picture per camera (`data/samples/`) |
 | `models/rf-detr-xxlarge.pth` | Roboflow Platform Model License, no re-distribution | downloads on the first `python compare_detectors.py` run |
-| `data/variants/` (2 GB) | Step 3 re-run per detector and threshold | `python make_detector_variants.py` (~3 min); without it the dashboard still switches the counts |
+| `data/variants/` except `rfdetr_0.25/` (2 GB) | Step 3 re-run for the other detectors and thresholds; the dashboard uses 0.25 | `python make_detector_variants.py` (~3 min) |
+| the other files in `data/` | Step 1-3 outputs the dashboard does not read (e.g. YOLO counts, old runs) | re-run the steps |
 | raw box files, step caches, `.venv*` | large and rebuildable | re-run the steps |
 
 ## Added after the first run (Windows, AMD Radeon RX 9070 XT)
@@ -64,7 +82,7 @@ with the real numbers. Left out (see `.gitignore`) because they are too big, pri
 - **Intersection vs normal road:** `camera_location_type.py` (camera names + OpenStreetMap check), with a sidebar
   filter and its own dashboard tab.
 - **RF-DETR 2XLarge vs YOLOv8s:** `compare_detectors.py` runs both detectors on every usable picture and keeps every
-  box's confidence. The sidebar chooses the detector and confidence threshold (default 0.25) for the whole
+  box's confidence. `config.py` sets RF-DETR's confidence threshold (0.25) and the hidden tabs for the whole
   dashboard; `make_detector_variants.py` re-runs Step 3 for every choice. RF-DETR finds ~4x more motorcycles
   (21-26% of vehicles vs 6%), while the timing findings (17:00 peak, weekend drop) stay the same.
 - **GPU on Windows with an AMD card:** a second environment, `.venv-gpu`, uses AMD's ROCm PyTorch
@@ -97,6 +115,7 @@ synthetic and is used only for testing the dashboard. All results shown in the p
 
 ## Data sources and credits
 
+The pictures and the camera locations (`cctv_info.csv`) were given for the course.
 Weather and air quality data by [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0; air quality from Copernicus CAMS).
 Measured PM2.5 from Air4Thai, Pollution Control Department. Holidays from timeanddate.com.
 Map data © OpenStreetMap contributors (ODbL). Object detection with Ultralytics YOLOv8 (COCO pre-trained).

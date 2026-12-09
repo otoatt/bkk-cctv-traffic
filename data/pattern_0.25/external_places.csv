@@ -1,0 +1,8 @@
+﻿place,near,far,near_cameras,far_cameras,low,high,clear
+Schools,0.706,0.678,72,26,-0.104,0.263,False
+Hospitals,0.685,0.642,50,48,-0.144,0.272,False
+Malls,0.74,0.53,68,30,-0.016,0.466,False
+Markets,0.665,0.736,56,42,-0.233,0.153,False
+Temples,0.682,0.713,69,29,-0.193,0.154,False
+Petrol stations,0.707,0.697,48,50,-0.204,0.177,False
+Offices,0.718,0.605,84,14,-0.067,0.456,False

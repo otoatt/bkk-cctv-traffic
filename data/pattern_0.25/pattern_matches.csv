@@ -1,0 +1,5 @@
+﻿location_type,measure,match,cameras
+Main road,vehicles,0.38,48
+Main road,full,0.75,48
+Intersection,vehicles,0.42,50
+Intersection,full,0.6,50

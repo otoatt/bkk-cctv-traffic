@@ -1,0 +1,95 @@
+{
+  "insights": [
+    "Across all cameras the road is fullest at 17:00 and emptiest at 06:00; peak occupancy is 1.8x the quietest hour.",
+    "Weekends have 18% fewer vehicles per image than weekdays.",
+    "Motorcycles are 28% of all detected vehicles, ranging from 0% to 61% between cameras.",
+    "Compared with the normal level for the same camera and hour, daytime rain changes vehicle count +0.9% (significant, p = 4.7e-05) and road occupancy +1.4% (significant, p = 0.00013).",
+    "After removing the daily cycle, unusually heavy traffic is followed by unusually high PM2.5 12 hours later (r = 0.15, source: pm2_5).",
+    "KMeans grouped the cameras by daily rhythm into: 51 steady all day (arterial), peak 17:00, 49 steady all day (arterial).",
+    "Random Forest predicts hourly vehicle counts with R2 = 0.85 (MAE 2.18), 17% lower error than the camera x hour baseline.",
+    "Feature importance by group: Camera history 76%, Time 15%, Place 5%, Weather 4%.",
+    "246 unusual camera-hours were found; the strongest was at \u0e2b\u0e19\u0e49\u0e32\u0e18\u0e19\u0e32\u0e04\u0e32\u0e23\u0e01\u0e23\u0e38\u0e07\u0e40\u0e17\u0e1e \u0e2a\u0e32\u0e02\u0e32\u0e27\u0e23\u0e08\u0e31\u0e01 on Mon 31 Aug 08:00 (much quieter than normal).",
+    "RF-DETR 2XLarge confidence drops from 0.60 in daylight to 0.55 at night, so night counts are likely under-estimates."
+  ],
+  "rain_summary": {
+    "vehicles_relative": {
+      "rainy_mean": 1.0097498053811493,
+      "dry_mean": 1.0007273824612408,
+      "change_percent": 0.9015864937879758,
+      "p_value": 4.735069296706963e-05,
+      "rainy_hours": 4668,
+      "dry_hours": 4119
+    },
+    "occupancy_relative": {
+      "rainy_mean": 1.037243053488696,
+      "dry_mean": 1.0230458954605839,
+      "change_percent": 1.3877342249362545,
+      "p_value": 0.0001273477505802451,
+      "rainy_hours": 4668,
+      "dry_hours": 4119
+    },
+    "by_level": [
+      {
+        "rain_level": "dry",
+        "hours": 4119,
+        "vehicles_relative": 1.0007273824612408,
+        "occupancy_relative": 1.0230458954605839,
+        "sharpness": 1610.5675003889744
+      },
+      {
+        "rain_level": "heavy",
+        "hours": 27,
+        "vehicles_relative": 1.05080810765971,
+        "occupancy_relative": 1.0568405703708483,
+        "sharpness": 1537.3487786187065
+      },
+      {
+        "rain_level": "light",
+        "hours": 4113,
+        "vehicles_relative": 1.0092094103874336,
+        "occupancy_relative": 1.0368117659618714,
+        "sharpness": 1623.9033658691333
+      },
+      {
+        "rain_level": "moderate",
+        "hours": 528,
+        "vehicles_relative": 1.0118597872895445,
+        "occupancy_relative": 1.0396005395531114,
+        "sharpness": 1680.1479013444198
+      }
+    ]
+  },
+  "model_split": {
+    "train_rows": 8395,
+    "test_rows": 2189,
+    "split_time": "2026-08-30 15:00:00",
+    "features": [
+      "hour",
+      "weekday_number",
+      "is_weekend",
+      "is_holiday",
+      "is_night",
+      "temperature_2m",
+      "relative_humidity_2m",
+      "precipitation",
+      "cloud_cover",
+      "wind_speed_10m",
+      "lat",
+      "lon",
+      "road_rank",
+      "road_lanes",
+      "rail_station_km",
+      "n_school",
+      "n_hospital",
+      "n_mall",
+      "n_market",
+      "n_restaurant",
+      "n_temple",
+      "n_bus_stop",
+      "n_fuel",
+      "n_office",
+      "camera_average"
+    ]
+  },
+  "best_k": 2
+}
