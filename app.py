@@ -643,17 +643,19 @@ PLACE_NAMES = {"n_school": "Schools", "n_hospital": "Hospitals", "n_mall": "Mall
 
 
 MIN_CAMERAS_PER_BAR = 10
+BUSY_AREA_KINDS = 7      # near 7 or more of the 9 kinds of place = a busy, built-up area
 
 
-def vehicles_near_places():
-    """Average vehicles in one picture, for cameras with and without each kind of place within 500 m (biggest difference first)."""
+def covered_near_places():
+    """Average % of the picture covered by vehicles, for cameras with and without each kind of place within 500 m
+    (biggest difference first). Picture covered is our main measure: it matches Google better than the number of vehicles."""
     table = camera_summary(hourly).merge(osm, on="camera_id")
     rows, left_out = {}, []
     for column, name in PLACE_NAMES.items():
         if column not in table.columns:
             continue
-        near = table.loc[table[column] > 0, "vehicles"]
-        far = table.loc[table[column] == 0, "vehicles"]
+        near = table.loc[table[column] > 0, "occupancy"] * 100
+        far = table.loc[table[column] == 0, "occupancy"] * 100
         if min(len(near), len(far)) < MIN_CAMERAS_PER_BAR:
             left_out.append(name)
         else:
@@ -661,6 +663,11 @@ def vehicles_near_places():
     places = pd.DataFrame.from_dict(rows, orient="index")
     if len(places) > 0:
         places = places.loc[(places["near"] - places["far"]).abs().sort_values(ascending=False).index]
+    # Cameras near many kinds of place are in busy, built-up areas: compare them with the rest
+    kinds = (table[[column for column in PLACE_NAMES if column in table.columns]] > 0).sum(axis=1)
+    busy = kinds >= BUSY_AREA_KINDS
+    places.attrs["busy"] = (int(busy.sum()), table.loc[busy, "occupancy"].mean() * 100,
+                            int((~busy).sum()), table.loc[~busy, "occupancy"].mean() * 100)
     return places, left_out
 
 
@@ -724,26 +731,34 @@ def show_roads():
     with right:
         if osm is not None:
             st.subheader("Do nearby places matter?")
-            places, left_out = vehicles_near_places()
+            places, left_out = covered_near_places()
             if len(places) == 0:
                 st.info("Choose more cameras in Filters to see this graph.")
             else:
-                st.markdown("**Vehicles in one picture, for cameras near each place and cameras that are not**")
+                st.markdown("**How much of the picture is covered by vehicles, for cameras near each place and cameras that are not**")
                 figure = go.Figure([
-                    go.Bar(x=places[column], y=places.index, orientation="h", name=label, marker_color=colour, texttemplate="%{x:.1f}",
+                    go.Bar(x=places[column], y=places.index, orientation="h", name=label, marker_color=colour, texttemplate="%{x:.1f}%",
                            textposition="outside", customdata=places[f"{column}_cameras"],
-                           hovertemplate=f"%{{y}}, {label.lower()}: <b>%{{x:.1f}}</b> vehicles (%{{customdata}} cameras)<extra></extra>")
+                           hovertemplate=f"%{{y}}, {label.lower()}: <b>%{{x:.1f}}%</b> of the picture covered (%{{customdata}} cameras)<extra></extra>")
                     for column, label, colour in [("near", "Near one (within 500 m)", TEAL), ("far", "Not near one", GREY)]])
-                figure.update_xaxes(range=[0, places[["near", "far"]].max().max() * 1.15])
+                figure.update_xaxes(range=[0, places[["near", "far"]].max().max() * 1.18], ticksuffix="%",
+                                    title="Picture covered by vehicles (average)")
                 figure.update_yaxes(autorange="reversed")
                 simple_layout(figure, 60 * len(places) + 60)
                 figure.update_layout(barmode="group", bargap=0.3, bargroupgap=0.05)
                 st.plotly_chart(figure, width="stretch", key="roads_places")
                 top = places.iloc[0]
-                st.caption(f"If the two bars are almost the same, the place hardly matters. The biggest difference is {top.name.lower()}: "
-                           f"{top['near']:.1f} vehicles near one and {top['far']:.1f} elsewhere. "
-                           + (f"Not shown, because almost all or almost none of the cameras are near one: {', '.join(left_out).lower()}."
-                              if left_out else ""))
+                note = (f"If the two bars are almost the same, the place hardly matters. The biggest difference is {top.name.lower()}: "
+                        f"{top['near']:.1f}% of the picture covered near one and {top['far']:.1f}% elsewhere. ")
+                busy_cameras, busy_covered, other_cameras, other_covered = places.attrs["busy"]
+                if min(busy_cameras, other_cameras) >= MIN_CAMERAS_PER_BAR:
+                    note += (f"But it is mostly the same cameras near all these places: the {busy_cameras} cameras near "
+                             f"{BUSY_AREA_KINDS} or more kinds of place (busy, built-up areas) have {busy_covered:.1f}% covered, "
+                             f"the other {other_cameras} cameras {other_covered:.1f}%. So this mostly shows that busy areas have "
+                             "fuller roads, not the effect of one kind of place. ")
+                if left_out:
+                    note += f"Not shown, because almost all or almost none of the cameras are near one: {', '.join(left_out).lower()}."
+                st.caption(note)
 
     with st.expander("More: where the cameras are, and which type each one is"):
         per_camera = camera_summary(hourly)
