@@ -1105,6 +1105,27 @@ def draw_saved_boxes(image_file, image_boxes, outlines, shade, scale=2):
     return picture
 
 
+EXAMPLES_DIR = os.path.join(DATA_DIR, "example_pictures")      # made by make_example_pictures.py
+
+
+def show_example_picture(camera_id, saved_boxes, show_boxes, show_covered):
+    """One weekday 17:00 picture per camera, for the online dashboard, with RF-DETR's boxes and covered part."""
+    examples = load_csv("examples.csv", ["timestamp"], EXAMPLES_DIR)
+    picture_file = os.path.join(EXAMPLES_DIR, f"{camera_id}.jpg")
+    if examples is None or not os.path.exists(picture_file) or (examples["camera_id"] == camera_id).sum() == 0:
+        return
+    row = examples[examples["camera_id"] == camera_id].iloc[0]
+    picture = picture_file
+    if saved_boxes is not None:
+        these_boxes = saved_boxes[(saved_boxes["file_name"] == row["file_name"])
+                                  & (saved_boxes["score"] >= round(detector_threshold, 2))]
+        picture = draw_saved_boxes(picture_file, these_boxes, outlines=show_boxes, shade=show_covered)
+    st.image(picture, width=560,
+             caption=(f"Example: {row['timestamp']:%a %d %b %H:%M} · **{row['occupancy']:.1%} of the picture covered** · "
+                      f"{detector}: {int(row['vehicles'])} vehicles ({int(row['car'])} cars, "
+                      f"{int(row['motorcycle'])} motorcycles, {int(row['bus'])} buses, {int(row['truck'])} trucks)"))
+
+
 # Our data sets: name -> what the columns mean
 EXPLORER_DATA = {
     "Google Maps: typical traffic": "One row per picture: Google's typical traffic on the same day of the week, at the nearest 5 minutes. "
@@ -1286,12 +1307,10 @@ def show_camera_explorer():
 
         st.markdown("**Pictures**")
         if find_image_file(hour_images.iloc[0]) is None:
-            # The online copy has no cctv_images folder: show the one example picture saved in Step 1
-            st.info("The 61,319 camera pictures are not online, only on our own computer. "
-                    "The numbers above are for the pictures of this hour.")
-            example = os.path.join(config.SAMPLE_IMAGE_DIR, f"{camera_id}.jpg")
-            if os.path.exists(example):
-                st.image(example, caption="An example picture from this camera", width=480)
+            # The online copy has no cctv_images folder: show this camera's example picture instead
+            st.info("The 61,319 camera pictures are not online, only on our own computer. Here is one example "
+                    "picture from this camera; the numbers above are for the hour you chose.")
+            show_example_picture(camera_id, saved_boxes, show_boxes, show_covered)
             return
         pictures_per_row = 3
         rows = [hour_images.iloc[i:i + pictures_per_row] for i in range(0, len(hour_images), pictures_per_row)]

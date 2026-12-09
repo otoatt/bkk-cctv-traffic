@@ -42,8 +42,8 @@ data/*
 !data/osm_features.csv
 !data/traffic_signals.csv
 !data/weather_hourly.csv
-# One example picture per camera (shown online, where the 61,319 pictures are not)
-!data/samples/
+# One example picture per camera (shown online, where the 61,319 pictures are not): make_example_pictures.py
+!data/example_pictures/
 # The match with Google at confidence 0.25 (analyse_by_type.py, analyse_external.py)
 !data/pattern_0.25/
 data/pattern_0.25/match_hours.csv

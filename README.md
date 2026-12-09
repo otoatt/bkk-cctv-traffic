@@ -68,7 +68,7 @@ The repository holds the code and only the data files the dashboard reads (the l
 
 | Left out | Why | How to get it back |
 |---|---|---|
-| `cctv_images/` (61,319 pictures) | course dataset; shows real people and number plates | put the dataset folder here; without it the Camera explorer shows one example picture per camera (`data/samples/`) |
+| `cctv_images/` (61,319 pictures) | course dataset; shows real people and number plates | put the dataset folder here; without it the Camera explorer shows one example picture per camera (`data/example_pictures/`, made by `make_example_pictures.py`) |
 | `models/rf-detr-xxlarge.pth` | Roboflow Platform Model License, no re-distribution | downloads on the first `python compare_detectors.py` run |
 | `data/variants/` except `rfdetr_0.25/` (2 GB) | Step 3 re-run for the other detectors and thresholds; the dashboard uses 0.25 | `python make_detector_variants.py` (~3 min) |
 | the other files in `data/` | Step 1-3 outputs the dashboard does not read (e.g. YOLO counts, old runs) | re-run the steps |
