@@ -259,8 +259,6 @@ selected_cameras = filters.multiselect(
 )
 
 main_metric = "occupancy"      # what the Traffic tab and the Roads & places time-of-day chart show (fixed)
-filters.selectbox("What to show", [main_metric], format_func=lambda key: METRIC_LABELS[key], disabled=True,
-                  help="Always the share of the picture covered by vehicles: it matches Google best.")
 
 
 
