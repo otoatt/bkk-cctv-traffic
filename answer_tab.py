@@ -118,8 +118,7 @@ def factor_table(score, places, facts):
     top = places.iloc[0]
     rows = [
         ("Rain", "Dry → rainy hours", both("rain", "full", "Dry hours", "Rainy hours"), "No clear effect"),
-        ("Darkness", "Whole day → daylight only (number of vehicles)", both("daylight", "vehicles", "Whole day", "Daylight only"),
-         "**Clear effect**"),
+        ("Darkness", "Whole day → daylight only", both("daylight", "full", "Whole day", "Daylight only"), "No clear effect"),
         ("Road size", "Secondary → primary roads", both("road", "full", "Secondary roads", "Primary roads"),
          "No clear effect"),
         ("Traffic lights", "Intersections without → with a light on the map",
@@ -176,10 +175,10 @@ def show_external(data_dir, facts, tab_names, numbers=True):
     cameras = matches.set_index(["factor", "measure", "location_type", "group"])["cameras"]
 
     st.markdown("We collected external data to test whether other conditions change how well the cameras match Google. "
-                "**Darkness does. Rain, road size, traffic lights and nearby places do not change it clearly.**")
+                "**Rain, darkness, road size, traffic lights and nearby places do not change it clearly.**")
     st.markdown("**Table 1. Effect of each external factor**")
     st.table(factor_table(score, places, facts))
-    st.caption("The match is for how full the picture is, unless the table says otherwise. A difference is clear when its 95% range "
+    st.caption("Every result in this table uses how much of the picture is covered by vehicles. A difference is clear when its 95% range "
                "does not include 0 (cameras picked again at random 2,000 times).")
 
     left, right = st.columns(2, gap="large")
@@ -187,14 +186,15 @@ def show_external(data_dir, facts, tab_names, numbers=True):
         heading("3.1", "Rain")
         st.markdown("**Figure 3. Match in dry and rainy hours**")
         st.plotly_chart(draw_groups(score["rain", "full"], ["Dry hours", "Rainy hours"], KINDS), width="stretch", config=NO_TOOLBAR, key="summary_rain")
-        rain = f" Rain also changes the number of vehicles by only {facts['rain']:+.0f}%." if "rain" in facts else ""
+        rain = (f" In rainy hours the pictures are also only {abs(facts['rain']):.0f}% {'fuller' if facts['rain'] >= 0 else 'emptier'} "
+                "than usual." if "rain" in facts else "")
         st.markdown(f"**Finding:** The match is similar in dry and rainy hours.{rain}")
     with right:
         heading("3.2", "Darkness")
-        st.markdown("**Figure 4. Match for the number of vehicles**")
-        st.plotly_chart(draw_groups(score["daylight", "vehicles"], ["Whole day", "Daylight only"], KINDS), width="stretch", config=NO_TOOLBAR,
+        st.markdown("**Figure 4. Match for the whole day and for daylight only**")
+        st.plotly_chart(draw_groups(score["daylight", "full"], ["Whole day", "Daylight only"], KINDS), width="stretch", config=NO_TOOLBAR,
                         key="summary_daylight")
-        st.markdown("**Finding:** Vehicle counts match Google much better before dark. RF-DETR probably misses vehicles at night.")
+        st.markdown("**Finding:** The match is about the same with or without the dark hours, so darkness does not clearly change it.")
     support("Weather & air", tab_names)
 
     left, right = st.columns(2, gap="large")

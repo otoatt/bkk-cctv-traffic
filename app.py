@@ -442,8 +442,8 @@ def covered_examples():
 def summary_facts():
     facts = {}
     rain_summary = summary.get("rain_summary") or {}
-    if "vehicles_relative" in rain_summary:
-        facts["rain"] = rain_summary["vehicles_relative"]["change_percent"]
+    if "occupancy_relative" in rain_summary:
+        facts["rain"] = rain_summary["occupancy_relative"]["change_percent"]
     if lag_table is not None:
         facts["pm25"] = lag_table["correlation_without_daily_cycle"].max()
         if city_hourly is not None:

@@ -231,7 +231,8 @@ def rain_effect(hourly):
 # ## 3.3 Traffic vs PM2.5 (lag correlation)
 # Exhaust from traffic takes time to build up, so we check the correlation
 # between city-wide traffic at hour *t* and PM2.5 at hour *t + lag*, for lags
-# of 0 to 12 hours. We use measured Air4Thai PM2.5 if we have it, otherwise
+# of 0 to 12 hours. Traffic = how much of the picture is covered by vehicles
+# (our main measure). We use measured Air4Thai PM2.5 if we have it, otherwise
 # the modelled value.
 
 # %%
@@ -257,14 +258,14 @@ def pm25_lag_correlation(hourly):
     # would correlate at some lag. To remove that, we also correlate the
     # "surprise" part: the value minus the usual value for that hour of day.
     city["hour"] = city.index.hour
-    for column in ["vehicles", "pm25"]:
+    for column in ["occupancy", "pm25"]:
         usual = city.groupby("hour")[column].transform("mean")
         city[f"{column}_surprise"] = city[column] - usual
 
     rows = []
     for lag in range(0, 13):
-        raw = city["vehicles"].corr(city["pm25"].shift(-lag))
-        surprise = city["vehicles_surprise"].corr(city["pm25_surprise"].shift(-lag))
+        raw = city["occupancy"].corr(city["pm25"].shift(-lag))
+        surprise = city["occupancy_surprise"].corr(city["pm25_surprise"].shift(-lag))
         rows.append({"lag_hours": lag, "correlation": raw, "correlation_without_daily_cycle": surprise})
 
     lag_table = pd.DataFrame(rows)
