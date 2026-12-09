@@ -1347,8 +1347,6 @@ def show_camera_explorer():
         st.markdown("**Pictures**")
         if find_image_file(hour_images.iloc[0]) is None:
             # The online copy has no cctv_images folder: show this camera's example picture instead
-            st.info("The 61,319 camera pictures are not online, only on our own computer. Here is one example "
-                    "picture from this camera; the numbers above are for the hour you chose.")
             show_example_picture(camera_id, saved_boxes, show_boxes, show_covered)
             return
         pictures_per_row = 3
