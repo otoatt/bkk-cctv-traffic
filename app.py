@@ -704,10 +704,15 @@ def show_roads():
             figure = go.Figure(go.Bar(x=[f"{kind} ({int(averages.loc[kind, 'cameras'])} cameras)" for kind in kinds], y=values,
                                       marker_color=[colours[kind] for kind in kinds], texttemplate="%{y:.1f}", textposition="outside",
                                       hovertemplate="%{x}: <b>%{y:.1f}</b><extra></extra>"))
-            figure.update_yaxes(range=[0, values.max() * 1.2])
+            figure.update_yaxes(range=[0, values.max() * 1.2], title="Times in the week, per camera")
             simple_layout(figure)
             figure.update_layout(bargap=0.5)
             st.plotly_chart(figure, width="stretch", key="roads_jams")
+            st.caption("How many times in the 7 days one camera was crowded for 30 minutes or more (the average of the "
+                       "cameras). Crowded = the picture is one of that camera's 10% fullest pictures. The pictures are "
+                       "about 10 minutes apart, so 30 minutes = 3 crowded pictures in a row; a red-light queue is "
+                       f"usually shorter. For example, {values.iloc[0]:.1f} means a {kinds[0].lower()} camera had about "
+                       f"{values.iloc[0]:.0f} long crowded times in the week.")
 
     left, right = st.columns(2, gap="large")
     with left:
