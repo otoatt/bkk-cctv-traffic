@@ -578,8 +578,10 @@ def show_weather():
         st.info("Weather data not found. Run step2.")
         return
     rain_summary = summary.get("rain_summary") or {}
-    if "vehicles_relative" in rain_summary and lag_table is not None:
-        in_short(f"rain hardly changes traffic ({rain_summary['vehicles_relative']['change_percent']:+.0f}% vehicles in our week). "
+    if "occupancy_relative" in rain_summary and lag_table is not None:
+        change = rain_summary["occupancy_relative"]["change_percent"]
+        in_short(f"rain hardly changes traffic: in rainy hours the pictures were only {abs(change):.0f}% "
+                 f"{'fuller' if change >= 0 else 'emptier'} than usual. "
                  f"The link between heavy traffic and PM2.5 is weak ({lag_table['correlation_without_daily_cycle'].max():.2f} "
                  "at most, where 1 is a perfect link).")
 
@@ -589,15 +591,14 @@ def show_weather():
     by_rain = hourly[hourly["is_night"] == False].groupby("rain_level")[
         ["vehicles", "vehicles_normal", "occupancy", "occupancy_normal", "sharpness"]].mean()
     by_rain = by_rain.reindex([level for level in RAIN_NAMES if level in by_rain.index]).rename(index=RAIN_NAMES)
-    left, right = st.columns(2)
-    left.plotly_chart(rain_bars(by_rain, "vehicles", "Vehicles in one picture", ".1f"), width="stretch", key="rain_vehicles")
-    right.plotly_chart(rain_bars(by_rain, "occupancy", "Picture covered by vehicles", ".1%"), width="stretch", key="rain_full")
+    st.plotly_chart(rain_bars(by_rain, "occupancy", "Picture covered by vehicles", ".1%"), width="stretch", key="rain_full")
 
     st.subheader("Traffic, rain and PM2.5 during the week")
-    by_hour = hourly.groupby("timestamp_hour").agg(vehicles=("vehicles", "mean"), rain=("precipitation", "mean"),
+    by_hour = hourly.groupby("timestamp_hour").agg(covered=("occupancy", "mean"), rain=("precipitation", "mean"),
                                                    cameras=("camera_id", "nunique"))
     by_hour = by_hour[by_hour["cameras"] >= by_hour["cameras"].max() / 2]     # skip hours when most cameras were off
-    panels = [("vehicles", "Vehicles in one picture", TEAL), ("rain", "Rain in one hour (mm)", BLUE)]
+    by_hour["covered"] *= 100
+    panels = [("covered", "Picture covered by vehicles (%)", TEAL), ("rain", "Rain in one hour (mm)", BLUE)]
     if city_hourly is not None:
         by_hour["pm25"] = city_hourly.set_index("timestamp_hour")["pm25"]
         panels.append(("pm25", "PM2.5 (µg/m³)", GREY))
