@@ -348,9 +348,14 @@ if not step3_follows_choice:
 # ------------------------------------------------------------------
 # Helpers used by several tabs
 # ------------------------------------------------------------------
+in_short_boxes = [0]      # each box needs its own key
+
+
 def in_short(text):
-    """The main message of a tab, in one box at the top."""
-    st.info(f"**In short:** {text}", icon=":material/lightbulb:")
+    """The main message of a tab, in a plain box at the top (the same style as the other cards)."""
+    in_short_boxes[0] += 1
+    with st.container(key=f"card_short_{in_short_boxes[0]}", border=not config.NEW_LOOK):
+        st.markdown(f"**In short:** {text}")
 
 
 def more_or_fewer(change):
