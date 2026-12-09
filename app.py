@@ -561,7 +561,7 @@ def show_traffic():
 # ==================================================================
 # 4. Weather & air
 # ==================================================================
-def rain_bars(by_rain, column, title, number_format):
+def rain_bars(by_rain, column, title, number_format, axis_title=""):
     """Two bars per kind of weather: what is usual for the same cameras and hours, and what we saw."""
     figure = go.Figure([
         go.Bar(x=by_rain.index, y=by_rain[name], name=label, marker_color=colour, texttemplate="%{y:" + number_format + "}",
@@ -569,7 +569,7 @@ def rain_bars(by_rain, column, title, number_format):
         for name, label, colour in [(f"{column}_normal", "Usual for that time", GREY), (column, "In this weather", TEAL)]])
     figure.update_layout(title=title, barmode="group", bargap=0.35, bargroupgap=0.08,
                          legend={"orientation": "h", "y": 1.12, "x": 0}, margin={"l": 10, "r": 10, "t": 90, "b": 10})
-    figure.update_yaxes(rangemode="tozero", tickformat=number_format.replace(".1", ".0"))
+    figure.update_yaxes(rangemode="tozero", tickformat=number_format.replace(".1", ".0"), title=axis_title)
     return figure
 
 
@@ -591,7 +591,8 @@ def show_weather():
     by_rain = hourly[hourly["is_night"] == False].groupby("rain_level")[
         ["vehicles", "vehicles_normal", "occupancy", "occupancy_normal", "sharpness"]].mean()
     by_rain = by_rain.reindex([level for level in RAIN_NAMES if level in by_rain.index]).rename(index=RAIN_NAMES)
-    st.plotly_chart(rain_bars(by_rain, "occupancy", "Picture covered by vehicles", ".1%"), width="stretch", key="rain_full")
+    st.plotly_chart(rain_bars(by_rain, "occupancy", "Picture covered by vehicles", ".1%",
+                              "% of the picture covered by vehicles"), width="stretch", key="rain_full")
 
     st.subheader("Traffic, rain and PM2.5 during the week")
     by_hour = hourly.groupby("timestamp_hour").agg(covered=("occupancy", "mean"), rain=("precipitation", "mean"),
