@@ -258,7 +258,9 @@ selected_cameras = filters.multiselect(
     format_func=lambda camera_id: f"{camera_id} - {camera_names.get(camera_id, '')}",
 )
 
-main_metric = "vehicles"      # what the Traffic tab and the Roads & places time-of-day chart show
+main_metric = "occupancy"      # what the Traffic tab and the Roads & places time-of-day chart show (fixed)
+filters.selectbox("What to show", [main_metric], format_func=lambda key: METRIC_LABELS[key], disabled=True,
+                  help="Always the share of the picture covered by vehicles: it matches Google best.")
 
 
 
@@ -513,9 +515,9 @@ def show_traffic():
         st.subheader("When is it busy?")
         by_hour = hourly.groupby(["day_type", "hour"])[main_metric].mean().reset_index()
         by_hour["day_type"] = by_hour["day_type"].str.capitalize()
-        figure = px.line(by_hour, x="hour", y=main_metric, color="day_type", markers=True,
+        figure = px.line(by_hour, x="hour", y=main_metric, color="day_type", markers=True, hover_data={main_metric: ":.1%"},
                          color_discrete_map={"Weekday": TEAL, "Weekend": PURPLE}, labels={main_metric: label, "day_type": ""})
-        figure.update_yaxes(rangemode="tozero", title=label)
+        figure.update_yaxes(rangemode="tozero", title=label, tickformat=".0%")
         hour_axis(figure)
         simple_layout(figure)
         st.plotly_chart(figure, width="stretch", key="traffic_hours")
@@ -535,9 +537,10 @@ def show_traffic():
     per_camera = camera_summary(hourly if time == "All day" else hourly[hourly["hour"] == time]).dropna(subset=["lat", "lon"])
     per_camera["size"] = per_camera[main_metric].fillna(0).clip(lower=0) + 1e-6
     figure = scatter_map(per_camera, lat="lat", lon="lon", color=main_metric, size="size", size_max=20,
-                         hover_name="camera_name", hover_data={"vehicles": ":.1f", "size": False, "lat": False, "lon": False},
+                         hover_name="camera_name", hover_data={main_metric: ":.1%", "vehicles": ":.1f", "size": False,
+                                                               "lat": False, "lon": False},
                          color_continuous_scale="YlOrRd", labels=METRIC_LABELS)
-    figure.update_layout(coloraxis_colorbar_title="")
+    figure.update_layout(coloraxis_colorbar_title="", coloraxis_colorbar_tickformat=".0%")
     st.plotly_chart(figure, width="stretch", key="traffic_map")
     st.caption(f"Each circle is a camera. Bigger and redder = higher: {label[0].lower()}{label[1:]}.")
 
@@ -546,15 +549,17 @@ def show_traffic():
         heat = heat.reindex([day for day in WEEKDAY_ORDER if day in heat.index])
         figure = px.imshow(heat, aspect="auto", color_continuous_scale="YlOrRd", labels={"color": label, "x": "Hour", "y": ""},
                            title=f"{label}, by day and hour")
-        figure.update_coloraxes(colorbar_title="")
+        figure.update_coloraxes(colorbar_title="", colorbar_tickformat=".0%")
+        figure.update_traces(hovertemplate="%{y}, %{x}:00<br><b>%{z:.1%}</b><extra></extra>")
         st.plotly_chart(figure, width="stretch", key="traffic_heat")
-        ranked = per_camera.sort_values(main_metric, ascending=False)[["camera_name", main_metric]].round(2)
-        ranked = ranked.rename(columns={"camera_name": "Camera", main_metric: label})
+        ranked = per_camera.sort_values(main_metric, ascending=False)[["camera_name", main_metric]]
+        ranked = ranked.assign(**{main_metric: ranked[main_metric] * 100}).rename(columns={"camera_name": "Camera", main_metric: label})
+        percent = {label: st.column_config.NumberColumn("Picture covered", format="%.1f%%", width="small")}
         left, right = st.columns(2)
         left.markdown("**10 highest cameras**")
-        left.dataframe(ranked.head(10), hide_index=True, width="stretch")
+        left.dataframe(ranked.head(10), hide_index=True, width="stretch", column_config=percent)
         right.markdown("**10 lowest cameras**")
-        right.dataframe(ranked.tail(10).iloc[::-1], hide_index=True, width="stretch")
+        right.dataframe(ranked.tail(10).iloc[::-1], hide_index=True, width="stretch", column_config=percent)
 
 
 # ==================================================================
@@ -715,8 +720,9 @@ def show_roads():
     st.markdown(f"**{METRIC_LABELS[main_metric]}, by time of day**")
     profile = hourly.groupby(["location_type", "hour"])[main_metric].mean().reset_index()
     figure = px.line(profile, x="hour", y=main_metric, color="location_type", markers=True, color_discrete_map=colours,
-                     category_orders={"location_type": kinds}, labels={main_metric: METRIC_LABELS[main_metric], "location_type": ""})
-    figure.update_yaxes(rangemode="tozero", title="")
+                     category_orders={"location_type": kinds}, hover_data={main_metric: ":.1%"},
+                     labels={main_metric: METRIC_LABELS[main_metric], "location_type": ""})
+    figure.update_yaxes(rangemode="tozero", title="", tickformat=".0%")
     hour_axis(figure)
     simple_layout(figure)
     st.plotly_chart(figure, width="stretch", key="roads_hours")
