@@ -560,15 +560,33 @@ def show_traffic():
 # ==================================================================
 # 4. Weather & air
 # ==================================================================
-def rain_bars(by_rain, column, title, number_format, axis_title=""):
-    """Two bars per kind of weather: what is usual for the same cameras and hours, and what we saw."""
-    figure = go.Figure([
-        go.Bar(x=by_rain.index, y=by_rain[name], name=label, marker_color=colour, texttemplate="%{y:" + number_format + "}",
-               textposition="outside", hovertemplate="%{x}<br>" + label + ": <b>%{y:" + number_format + "}</b><extra></extra>")
-        for name, label, colour in [(f"{column}_normal", "Usual for that time", GREY), (column, "In this weather", TEAL)]])
-    figure.update_layout(title=title, barmode="group", bargap=0.35, bargroupgap=0.08,
-                         legend={"orientation": "h", "y": 1.12, "x": 0}, margin={"l": 10, "r": 10, "t": 90, "b": 10})
-    figure.update_yaxes(rangemode="tozero", tickformat=number_format.replace(".1", ".0"), title=axis_title)
+MIN_RAIN_HOURS = 10      # a kind of rain with fewer hours than this gets a pale bar
+
+
+def rain_change_bars(daytime):
+    """
+    One bar per kind of rain: how much fuller the pictures are than in dry hours, in %.
+    Each hour is first divided by what is usual for that camera at that time (occupancy_relative),
+    so rain that happens to fall in the rush hour does not look like a rain effect.
+    """
+    by_level = daytime.groupby("rain_level").agg(relative=("occupancy_relative", "mean"), hours=("timestamp_hour", "nunique"))
+    levels = [level for level in RAIN_NAMES if level in by_level.index and level != "dry"]
+    if "dry" not in by_level.index or len(levels) == 0:
+        return None
+    change = (by_level.loc[levels, "relative"] / by_level.loc["dry", "relative"] - 1) * 100
+    hours = by_level.loc[levels, "hours"]
+    figure = go.Figure(go.Bar(
+        x=[f"{RAIN_NAMES[level]}<br>({hours[level]} hours)" for level in levels], y=change, marker_color=TEAL,
+        marker_opacity=[1 if hours[level] >= MIN_RAIN_HOURS else 0.4 for level in levels],
+        texttemplate="<b>%{y:+.1f}%</b>", textposition="outside", cliponaxis=False,
+        customdata=[RAIN_NAMES[level] for level in levels],
+        hovertemplate="%{customdata}: pictures <b>%{y:+.1f}%</b> compared with a dry hour<extra></extra>"))
+    limit = max(10, change.abs().max() * 1.3)      # at least ±10%, so small changes look small
+    figure.update_yaxes(range=[-limit, limit], ticksuffix="%", zeroline=True, zerolinewidth=2, zerolinecolor=GREY,
+                        title="Fuller (+) or emptier (−) than a dry hour")
+    figure.add_annotation(x=1, xref="paper", xanchor="right", y=0, yanchor="top" if change.min() >= 0 else "bottom", showarrow=False,
+                          text="0 = same as a dry hour", font={"color": GREY})
+    figure.update_layout(height=360, bargap=0.55, showlegend=False, margin={"l": 10, "r": 10, "t": 20, "b": 10})
     return figure
 
 
@@ -585,13 +603,16 @@ def show_weather():
                  "at most, where 1 is a perfect link).")
 
     st.subheader("Does rain change traffic?")
-    st.caption("Daytime only. Grey = what is usual for the same cameras at the same hour. Green = what we saw in that weather. "
-               "Heavy rain is only 3 hours of our week, so do not rely on it.")
-    by_rain = hourly[hourly["is_night"] == False].groupby("rain_level")[
-        ["vehicles", "vehicles_normal", "occupancy", "occupancy_normal", "sharpness"]].mean()
+    st.markdown("**How much fuller are the pictures when it rains, compared with a dry hour?**")
+    daytime = hourly[hourly["is_night"] == False]
+    figure = rain_change_bars(daytime)
+    if figure is not None:
+        st.plotly_chart(figure, width="stretch", key="rain_full")
+    st.caption("Each bar compares rainy hours with dry hours at the same cameras and the same times of day (daytime only). "
+               "All bars are close to 0, so rain hardly changes traffic. "
+               f"A pale bar has fewer than {MIN_RAIN_HOURS} hours of that rain in our week, so do not rely on it.")
+    by_rain = daytime.groupby("rain_level")[["sharpness"]].mean()
     by_rain = by_rain.reindex([level for level in RAIN_NAMES if level in by_rain.index]).rename(index=RAIN_NAMES)
-    st.plotly_chart(rain_bars(by_rain, "occupancy", "Picture covered by vehicles", ".1%",
-                              "% of the picture covered by vehicles"), width="stretch", key="rain_full")
 
     st.subheader("Traffic, rain and PM2.5 during the week")
     by_hour = hourly.groupby("timestamp_hour").agg(covered=("occupancy", "mean"), rain=("precipitation", "mean"),
