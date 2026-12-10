@@ -74,23 +74,6 @@ The repository holds the code and only the data files the dashboard reads (the l
 | the other files in `data/` | Step 1-3 outputs the dashboard does not read (e.g. YOLO counts, old runs) | re-run the steps |
 | raw box files, step caches, `.venv*` | large and rebuildable | re-run the steps |
 
-## Added after the first run (Windows, AMD Radeon RX 9070 XT)
-
-- **Placeholder fix (Step 1):** "camera offline" placeholders are now pictures with *exactly* the same pixels in
-  3+ cameras. The first rule matched a 9×8 dHash, which removed 552 real road pictures; 60,232 pictures are now
-  usable (98.2%). `removed_image_examples.py` draws an example of every cleaning rule.
-- **Intersection vs normal road:** `camera_location_type.py` (camera names + OpenStreetMap check), with a dashboard
-  filter.
-- **RF-DETR 2XLarge vs YOLOv8s:** `compare_detectors.py` runs both detectors on every usable picture and keeps every
-  box's confidence. `config.py` sets RF-DETR's confidence threshold (0.25) and the hidden tabs for the whole
-  dashboard; `make_detector_variants.py` re-runs Step 3 for every choice. RF-DETR finds ~4x more motorcycles
-  (21-26% of vehicles vs 6%), while the timing findings (17:00 peak, weekend drop) stay the same.
-- **GPU on Windows with an AMD card:** a second environment, `.venv-gpu`, uses AMD's ROCm PyTorch
-  (`pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-gfx1201]==2.13.0+rocm10.1.0"
-  "torchvision[device-gfx1201]==0.28.0+rocm10.1.0"`, then `ultralytics rfdetr[plus] pandas pyarrow`). RF-DETR runs
-  in float16, batch 32: ~114 pictures/s (all pictures in ~9 min).
-- Run every script with `python -X utf8 ...` on Windows (the camera names are Thai).
-
 ## Assumptions to check on the real data
 
 - **Camera id** comes from the sub-folder name (or, if all images are in one folder, the part of the file name before the first `_`).
